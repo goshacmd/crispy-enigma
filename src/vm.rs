@@ -14,6 +14,11 @@ pub enum AllocationError {
     PageError(kmem::AllocationError),
     MapNonAligned,
 }
+impl From<kmem::AllocationError> for AllocationError {
+    fn from(kmem_error: kmem::AllocationError) -> Self {
+        AllocationError::PageError(kmem_error)
+    }
+}
 
 /// Sets up kernel's page table and mappings, should only be done once
 #[must_use]
@@ -119,22 +124,16 @@ impl RootPageTable {
             return Err(AllocationError::MapNonAligned);
         }
 
-        let entry2 = self.0.nth_entry_mut(virt_addr.vpn2() as usize);
-        match entry2.init_table_if_needed() {
-            Ok(_) => {}
-            Err(err) => return Err(AllocationError::PageError(err)),
-        };
-        let entry1 = entry2
-            .pointed_to_page_table_mut()
-            .nth_entry_mut(virt_addr.vpn1() as usize);
-        match entry1.init_table_if_needed() {
-            Ok(_) => {}
-            Err(err) => return Err(AllocationError::PageError(err)),
-        };
-        let entry0 = entry1
-            .pointed_to_page_table_mut()
-            .nth_entry_mut(virt_addr.vpn0() as usize);
-        entry0.init_leaf(phys_addr.ppn(), permissions, user_mode_accessible);
+        let level1_table = self
+            .0
+            .init_subtable_for_vpn_segment(virt_addr.vpn2() as usize)?;
+        let level0_table = level1_table.init_subtable_for_vpn_segment(virt_addr.vpn1() as usize)?;
+        level0_table.init_leaf_for_vpn_segment(
+            virt_addr.vpn0() as usize,
+            phys_addr.ppn(),
+            permissions,
+            user_mode_accessible,
+        );
 
         return Ok(());
     }
@@ -164,22 +163,13 @@ impl RootPageTable {
 
     /// Free all page tables as well as memory pages, except for `root` (self)
     pub fn unmap_all(&mut self) {
-        for level2_entry in self.0.entries.iter_mut() {
-            if !level2_entry.valid() {
-                continue;
-            }
+        for level2_entry in self.0.valid_entries_iter_mut() {
+            let level1_table = &mut level2_entry.pointed_to_page_table_mut();
 
-            let level1_entries = &mut level2_entry.pointed_to_page_table_mut().entries;
-            for level1_entry in level1_entries.iter_mut() {
-                if !level1_entry.valid() {
-                    continue;
-                }
+            for level1_entry in level1_table.valid_entries_iter_mut() {
+                let level0_table = &mut level1_entry.pointed_to_page_table_mut();
 
-                let level0_entries = &mut level1_entry.pointed_to_page_table_mut().entries;
-                for level0_entry in level0_entries.iter_mut() {
-                    if !level0_entry.valid() {
-                        continue;
-                    }
+                for level0_entry in level0_table.valid_entries_iter_mut() {
                     level0_entry.invalidate_and_free_pointed_to_physical_page();
                 }
 
@@ -187,6 +177,7 @@ impl RootPageTable {
             }
 
             level2_entry.invalidate_and_free_pointed_to_physical_page();
+            // the above call already does the invalidation
             // level2_entry.set_valid(false);
         }
     }
@@ -195,19 +186,11 @@ impl RootPageTable {
     pub fn virt_to_phys_addr(&self, virt_addr: VirtualAddress) -> Option<PhysicalAddress> {
         // NOTE: this does not support leaf nodes at any level, only at level 0
 
-        let level2_entry = self.0.nth_entry(virt_addr.vpn2() as usize);
-        if !level2_entry.valid() || level2_entry.is_leaf() {
-            return None;
-        }
-        let level1_entry = level2_entry
-            .pointed_to_page_table()
-            .nth_entry(virt_addr.vpn1() as usize);
-        if !level1_entry.valid() || level1_entry.is_leaf() {
-            return None;
-        }
-        let level0_entry = level1_entry
-            .pointed_to_page_table()
-            .nth_entry(virt_addr.vpn0() as usize);
+        let level1_table = self
+            .0
+            .get_subtable_for_vpn_segment(virt_addr.vpn2() as usize)?;
+        let level0_table = level1_table.get_subtable_for_vpn_segment(virt_addr.vpn1() as usize)?;
+        let level0_entry = level0_table.vpn_segment_entry(virt_addr.vpn0() as usize);
         if !level0_entry.valid() || !level0_entry.is_leaf() {
             return None;
         }
@@ -221,6 +204,10 @@ impl RootPageTable {
 
 #[repr(C)]
 pub struct PageTable {
+    /// Index is a segment of VPN. In a three-level page table system, the virtual address will have three such VPN segments in it.
+    /// vpn[2] indexes root page table
+    /// vpn[1] indexes the next level page table
+    /// vpn[0] indexes the next level page tablr
     entries: [PageTableEntry; 512],
 }
 impl PageTable {
@@ -244,14 +231,73 @@ impl PageTable {
         PPN::from_address(self.addr())
     }
 
-    /// Get an entry by its index (mutable)
-    fn nth_entry_mut(&mut self, n: usize) -> &mut PageTableEntry {
-        &mut self.entries[n]
+    /// Init `n`th entry as a secondary-level page table (if not initialized already).
+    /// Will mark the entry as valid and make it point to a new page containing the new table
+    fn init_subtable_for_vpn_segment(
+        &mut self,
+        vpn_segment: usize,
+    ) -> Result<&mut PageTable, kmem::AllocationError> {
+        let entry = self.vpn_segment_entry_mut(vpn_segment);
+
+        if entry.valid() {
+            if entry.is_leaf() {
+                panic!("vm: cannot initialize subtable inside a valid leaf entry")
+            }
+            return Ok(entry.pointed_to_page_table_mut());
+        }
+
+        // Allocate a new page
+        let page_res = kmem::alloc();
+        if let Err(err) = page_res {
+            return Err(err);
+        }
+        let page = page_res.unwrap();
+        // and clean it
+        page.zero();
+
+        entry.set_next_level_page_table_pointer(PPN::from_address(page.addr()));
+
+        Ok(entry.pointed_to_page_table_mut())
     }
 
-    /// Get an entry by its index
-    fn nth_entry(&self, n: usize) -> &PageTableEntry {
-        &self.entries[n]
+    /// Init `n`th entry as an entry pointing to a data page (leaf entry).
+    /// Does not allocate the data page, instead it expects to receive the allocated page reference (PPN) as an argument
+    fn init_leaf_for_vpn_segment(
+        &mut self,
+        vpn_segment: usize,
+        ppn: PPN,
+        permissions: Permissions,
+        user_mode_accessible: bool,
+    ) -> &mut PageTableEntry {
+        let entry = self.vpn_segment_entry_mut(vpn_segment);
+
+        entry.set_data_page_pointer(ppn, permissions, user_mode_accessible);
+
+        entry
+    }
+
+    /// Returns a lower-level page table for the VPN segment, but only if the entry is marked as valid and is non-leaf
+    fn get_subtable_for_vpn_segment(&self, vpn_segment: usize) -> Option<&PageTable> {
+        let entry = self.vpn_segment_entry(vpn_segment);
+        if !entry.valid() || entry.is_leaf() {
+            return None;
+        }
+        Some(entry.pointed_to_page_table())
+    }
+
+    /// Get an entry by its index (VPN segment) - mutable
+    fn vpn_segment_entry_mut(&mut self, vpn_segment: usize) -> &mut PageTableEntry {
+        &mut self.entries[vpn_segment]
+    }
+
+    /// Get an entry by its index (VPN segment)
+    fn vpn_segment_entry(&self, vpn_segment: usize) -> &PageTableEntry {
+        &self.entries[vpn_segment]
+    }
+
+    /// Get an iterator over valid entries of the page table
+    fn valid_entries_iter_mut(&mut self) -> impl Iterator<Item = &mut PageTableEntry> {
+        self.entries.iter_mut().filter(|entry| entry.valid())
     }
 }
 
@@ -294,31 +340,18 @@ impl Permissions {
 /// See https://five-embeddev.com/riscv-isa-manual/latest/supervisor.html#sec:sv39
 struct PageTableEntry(u64);
 impl PageTableEntry {
-    /// If the entry is valid, does nothing. If not, it zero's the entry, it creates a new memory page for the entry,
-    /// and makes the entry's PPN point to the new page
-    fn init_table_if_needed(&mut self) -> Result<(), kmem::AllocationError> {
-        if self.valid() {
-            return Ok(());
-        }
-
-        let page_res = kmem::alloc();
-        if let Err(err) = page_res {
-            return Err(err);
-        }
-        let page = page_res.unwrap();
-        page.zero();
+    fn set_next_level_page_table_pointer(&mut self, ppn: PPN) {
         self.0 = 0;
-        self.set_ppn(PPN::from_address(page.addr()));
+        self.set_ppn(ppn);
         self.set_valid(true);
-        Ok(())
     }
 
-    fn init_leaf(&mut self, ppn: PPN, p: Permissions, user_mode_accessible: bool) {
+    fn set_data_page_pointer(&mut self, ppn: PPN, p: Permissions, user_mode_accessible: bool) {
         self.0 = 0;
         self.set_ppn(ppn);
         self.set_permissions(p);
         self.set_user_mode_accessible(user_mode_accessible);
-        self.set_valid(true)
+        self.set_valid(true);
     }
 
     #[inline]
