@@ -32,6 +32,7 @@ pub fn init_hart() {
     s_csr::set_stvec(stvec);
 
     // FIXME: timer not quite working properly;
+    // for some reason, timer interrupt is fired much, much more frequentyl
     interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
@@ -136,9 +137,9 @@ fn clock_interrupt() {
         ticks += 1;
         // FIXME: appears to call more frequently than it should
         // FIXME: remove, this is just temporary for testing
-        // if ticks % 10 == 0 {
-        //     println!("{} ticks ({} sec)", ticks, ticks / 10);
-        // }
+        if ticks % 10 == 0 {
+            println!("{} ticks ({} sec)", ticks, ticks / 10);
+        }
     }
     lock.release();
 }
