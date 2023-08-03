@@ -1,0 +1,238 @@
+//! Supervisor mode trap handling
+
+use core::arch::global_asm;
+use core::mem::MaybeUninit;
+
+use crate::kernel::get_hartid;
+use crate::platform::QemuVirtMachine;
+use crate::riscv::{
+    m_csr::{TrapMode, Tvec},
+    s_csr,
+};
+use crate::spinlock::Spinlock;
+
+#[must_use]
+pub fn init() {
+    let tick_lock = Spinlock::new();
+    unsafe {
+        TICK_LOCK.write(tick_lock);
+    }
+}
+
+static mut TICK_LOCK: MaybeUninit<Spinlock> = MaybeUninit::uninit();
+#[inline]
+fn get_tick_lock() -> &'static mut Spinlock {
+    unsafe { TICK_LOCK.assume_init_mut() }
+}
+
+#[must_use]
+pub fn init_hart() {
+    let handler_addr = addr_of_asm_interrupt_handler();
+    let stvec = Tvec::new(TrapMode::Direct, handler_addr);
+    s_csr::set_stvec(stvec);
+
+    // FIXME: timer not quite working properly;
+    interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
+}
+
+struct HartInterruptsStatus {
+    num_pauses: isize,
+    prev_interrupts_enabled: bool,
+}
+static mut HART_INT_STATUS: [HartInterruptsStatus; QemuVirtMachine::HARTS] = [
+    HartInterruptsStatus {
+        num_pauses: 0,
+        prev_interrupts_enabled: false,
+    },
+    HartInterruptsStatus {
+        num_pauses: 0,
+        prev_interrupts_enabled: false,
+    },
+    HartInterruptsStatus {
+        num_pauses: 0,
+        prev_interrupts_enabled: false,
+    },
+    HartInterruptsStatus {
+        num_pauses: 0,
+        prev_interrupts_enabled: false,
+    },
+];
+fn hart_int_status() -> &'static mut HartInterruptsStatus {
+    unsafe { &mut HART_INT_STATUS[get_hartid() as usize] }
+}
+
+pub fn interrupts_enabled() -> bool {
+    s_csr::sstatus().sie()
+}
+
+/// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
+/// Interrupts are actually unpaused when number of pauses and unpauses are equal.
+/// If interrupts were initially off, then they will stay off
+pub fn pause_interrupts() {
+    let old = interrupts_enabled();
+
+    interrupts_off();
+    if hart_int_status().num_pauses == 0 {
+        hart_int_status().prev_interrupts_enabled = old;
+    }
+    hart_int_status().num_pauses += 1;
+}
+
+pub fn unpause_interrupts() {
+    if interrupts_enabled() {
+        panic!("interrupts already enabled");
+    }
+    if hart_int_status().num_pauses < 1 {
+        panic!("invalid interrupts state");
+    }
+
+    hart_int_status().num_pauses -= 1;
+
+    if hart_int_status().num_pauses == 0 && hart_int_status().prev_interrupts_enabled {
+        interrupts_on();
+    }
+}
+
+/// Enables device interrupts
+pub fn interrupts_on() {
+    s_csr::set_sstatus(s_csr::sstatus().set_sie(true));
+}
+/// Disables device interrupts
+pub fn interrupts_off() {
+    s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
+}
+
+/// Gets called via assembly code
+#[no_mangle]
+extern "C" fn s_trap_handler() {
+    let sepc = s_csr::sepc();
+    let sstatus = s_csr::sstatus();
+    let scause = s_csr::scause();
+
+    match scause.trap() {
+        s_csr::STrap::Interrupt(int) => match int {
+            // means it's machine-level-forwarded timer interrupt
+            s_csr::Interrupt::SupervisorSoft => {
+                if (get_hartid() == 0) {
+                    clock_interrupt();
+                }
+
+                // acknowledge software interrupt by clearning SSIE bit in sip
+                let mut sip = s_csr::sip();
+                sip.set_supervisor_soft(false);
+                s_csr::set_sip(sip);
+            }
+            _ => println!("other interrupt: {:?}", int),
+        },
+        s_csr::STrap::Exception(exc) => println!("exception occurred: {:?}", exc),
+    }
+}
+
+static mut ticks: u64 = 0;
+fn clock_interrupt() {
+    let lock = get_tick_lock();
+    lock.acquire();
+    unsafe {
+        ticks += 1;
+        // FIXME: appears to call more frequently than it should
+        // FIXME: remove, this is just temporary for testing
+        // if ticks % 10 == 0 {
+        //     println!("{} ticks ({} sec)", ticks, ticks / 10);
+        // }
+    }
+    lock.release();
+}
+
+#[inline]
+fn addr_of_asm_interrupt_handler() -> u64 {
+    _supervisor_interrupt_handler as *const u64 as u64
+}
+
+// Timer interrupts will come here via machine-mode handler, everything else will come here directly.
+// Push all registers onto hart's kernel stack, call Rust handler, then restore registers and sret
+global_asm!(
+    "
+.global _supervisor_interrupt_handler
+.align 4
+_supervisor_interrupt_handler:
+    # make room on stack for registers
+    addi sp, sp, -256
+
+    # save the registers
+    sd ra, 0(sp)
+    sd sp, 8(sp)
+    sd gp, 16(gp)
+    sd tp, 24(sp)
+    sd t0, 32(sp)
+    sd t1, 40(sp)
+    sd t2, 48(sp)
+    sd s0, 56(sp)
+    sd s1, 64(sp)
+    sd a0, 72(sp)
+    sd a1, 80(sp)
+    sd a2, 88(sp)
+    sd a3, 96(sp)
+    sd a4, 104(sp)
+    sd a5, 112(sp)
+    sd a6, 120(sp)
+    sd a7, 128(sp)
+    sd s2, 136(sp)
+    sd s3, 144(sp)
+    sd s4, 152(sp)
+    sd s5, 160(sp)
+    sd s6, 168(sp)
+    sd s7, 176(sp)
+    sd s8, 184(sp)
+    sd s9, 192(sp)
+    sd s10, 200(sp)
+    sd s11, 208(sp)
+    sd t3, 216(sp)
+    sd t4, 224(sp)
+    sd t5, 232(sp)
+    sd t6, 240(sp)
+
+    # call Rust handler
+    call s_trap_handler
+
+    # restore registers
+    ld ra, 0(sp)
+    ld sp, 8(sp)
+    ld gp, 16(gp)
+    # skip restoring tp since it contains hartid
+    ld t0, 32(sp)
+    ld t1, 40(sp)
+    ld t2, 48(sp)
+    ld s0, 56(sp)
+    ld s1, 64(sp)
+    ld a0, 72(sp)
+    ld a1, 80(sp)
+    ld a2, 88(sp)
+    ld a3, 96(sp)
+    ld a4, 104(sp)
+    ld a5, 112(sp)
+    ld a6, 120(sp)
+    ld a7, 128(sp)
+    ld s2, 136(sp)
+    ld s3, 144(sp)
+    ld s4, 152(sp)
+    ld s5, 160(sp)
+    ld s6, 168(sp)
+    ld s7, 176(sp)
+    ld s8, 184(sp)
+    ld s9, 192(sp)
+    ld s10, 200(sp)
+    ld s11, 208(sp)
+    ld t3, 216(sp)
+    ld t4, 224(sp)
+    ld t5, 232(sp)
+    ld t6, 240(sp)
+
+    addi sp, sp, 256
+
+    # return
+    sret
+"
+);
+extern "C" {
+    fn _supervisor_interrupt_handler() -> ();
+}

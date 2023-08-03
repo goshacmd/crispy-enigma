@@ -1,0 +1,5 @@
+{
+  "rust-analyzer.cargo.cfgs": {},
+  "editor.indentSize": "4",
+  "editor.detectIndentation": false
+}

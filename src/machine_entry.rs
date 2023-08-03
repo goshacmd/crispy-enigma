@@ -1,0 +1,166 @@
+//! Machine-mode entry point
+
+use core::arch::{asm, global_asm};
+use core::include_str;
+
+use crate::{
+    kernel,
+    platform::QemuVirtMachine,
+    riscv::m_csr::{self, TrapMode, Tvec},
+    riscv::{mret, s_csr},
+    util::Address,
+};
+
+global_asm!(include_str!("boot.S"));
+global_asm!(include_str!("mem.S"));
+
+#[no_mangle]
+extern "C" fn _machine_start() -> ! {
+    unsafe {
+        // set machine previous privilege mode to supervisor, for mret to know which mode to return to
+        m_csr::set_mstatus(m_csr::mstatus().set_mpp(m_csr::MPP::Supervisor));
+
+        // disable paging, for now
+        s_csr::set_satp(s_csr::Satp::off());
+
+        // delegate all interrupts to supervisor mode
+        m_csr::set_medeleg(m_csr::Minterrupts::all());
+        m_csr::set_mideleg(m_csr::Minterrupts::all());
+        s_csr::set_sie(
+            s_csr::sie()
+                .set_supervisor_external(true)
+                .set_supervisor_soft(true)
+                .set_supervisor_timer(true),
+        );
+
+        m_csr::set_mepc(kernel::kmain as *const fn() as u64);
+
+        // TODO: proper fn wrappers for these isntructions
+        // FIXME: why is this needed?
+        asm!("csrw pmpaddr0, {addr}", "csrw pmpcfg0, {cfg}", addr =  in(reg) 0x3fffffffffffff as u64, cfg = in(reg) 0xf);
+
+        let hartid = m_csr::mhartid();
+        // save hartid into `tp` register for use in supervisor mode
+        asm!("add tp, zero, {hartid}", hartid = in(reg) hartid);
+
+        set_up_timer_interrupts();
+
+        mret();
+    }
+
+    loop {}
+}
+
+/// Scratch area 5 slots per hart for machine timer interrupts
+static mut TIMER_SCRATCH: [[u64; 5]; QemuVirtMachine::HARTS] = [
+    [0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0],
+];
+
+/// Asks the CPU to send timer interrupts, each hart should perform this.
+/// On RISC-V, they can only be set up in machine mode, and they arrive in machine mode.
+/// The handler (defined later) will turn them into supervisor mode software interrupts so that the kernel can handle them
+fn set_up_timer_interrupts() {
+    unsafe {
+        let hartid = m_csr::mhartid();
+
+        const INTERVAL_CYCLES: u64 = 1_000_000; // => about 0.1 second in QEMU
+        clint_ask_for_timer(hartid, clint_read_cycles_since_boot() + INTERVAL_CYCLES);
+
+        // scratch area is used as follows:
+        // [0..2] - space for handler to save registers
+        // [3] - address of CLINT MTIMECMP register
+        // [4] - interval between interrupts (in cycles)
+        let scratch = &mut TIMER_SCRATCH[hartid as usize];
+        scratch[3] = clint_mtimecmp_register_addr(hartid)._as_u64();
+        scratch[4] = INTERVAL_CYCLES;
+        m_csr::set_mscratch(scratch as *mut [u64; 5] as u64);
+
+        let handler_addr = addr_of_machine_timer_handler();
+        // set up machine mode interrupt handler
+        m_csr::set_mtvec(Tvec::new(TrapMode::Direct, handler_addr));
+
+        // enable machine mode interrupts
+        m_csr::set_mstatus(m_csr::mstatus().set_mie(true));
+
+        // enable machine mode timer interrupts
+        m_csr::set_mie(m_csr::mie().set_machine_timer(true));
+    }
+}
+
+#[inline]
+fn addr_of_machine_timer_handler() -> u64 {
+    _machine_timer_handler as *const u64 as u64
+}
+
+// Interrupt handler has to be in assembly so that it can avoid polluting registers
+// It does not handle the interrupt per se, it merely reacts to timer interrupts by
+// triggering supervisor-level interrupts as well
+// We're only expecting timer interrupts here
+// TODO: or can it be handled in higher-level code? See https://github.com/sgmarz/osblog/blob/76715da537e8d07e305d1c76faa925b58579291b/risc_v/src/trap.rs
+global_asm!(
+    "
+.global _machine_timer_handler
+.align 4
+_machine_timer_handler:
+    # set up as [u64; 5], but since we're in u8 territory, idx*8
+    # save a1-a3 temporarily, will restore before returning
+    csrrw a0, mscratch, a0
+    sd a1, 0(a0)
+    sd a2, 8(a0)
+    sd a3, 16(a0)
+
+    # schedule next timer interrupt based on scratch
+    ld a1, 24(a0) # scratch[3] = CLINT register address
+    ld a2, 32(a0) # scratch[4] = interval
+    ld a3, 0(a1)
+    add a3, a3, a2
+    sd a3, 0(a1)
+
+    # trigger supervisor software interrupt after this handler mret's
+    li a1, 2
+    csrw sip, a1
+
+    # restore registers
+    ld a3, 16(a0)
+    ld a2, 8(a0)
+    ld a1, 0(a0)
+    csrrw a0, mscratch, a0
+
+    mret
+"
+);
+extern "C" {
+    fn _machine_timer_handler() -> ();
+}
+
+const CLINT_MTIMECMP_OFFSET: usize = 0x4000;
+
+#[inline]
+fn clint_mtimecmp_register_addr(hartid: u64) -> Address {
+    QemuVirtMachine::CLINT
+        .offset(CLINT_MTIMECMP_OFFSET)
+        .offset(8 * (hartid as usize))
+}
+
+#[inline]
+fn clint_ask_for_timer(hartid: u64, cycles: u64) {
+    unsafe {
+        clint_mtimecmp_register_addr(hartid)
+            .as_u64_ptr_mut()
+            .write_volatile(cycles);
+    }
+}
+
+const CLINT_MTIME_OFFSET: usize = 0xBFF8; // can read cycles from boot here
+#[inline]
+fn clint_read_cycles_since_boot() -> u64 {
+    unsafe {
+        QemuVirtMachine::CLINT
+            .offset(CLINT_MTIME_OFFSET)
+            .as_u64_ptr_mut()
+            .read_volatile()
+    }
+}
