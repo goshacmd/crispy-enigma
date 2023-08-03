@@ -63,11 +63,8 @@ pub extern "C" fn kmain() {
         println!("  virtual memory initialized");
 
         trap::init();
-        // FIXME: not working properly?
-        // trap::init_hart();
+        trap::init_hart();
         println!("  traps initialized");
-
-        // TODO: including illegal instructions/etc that occurred in kernel
 
         main_hart_signal_init_done();
 
@@ -78,8 +75,7 @@ pub extern "C" fn kmain() {
         println!("hart {} starting", hartid);
 
         vm::init_hart();
-        // FIXME
-        // trap::init_hart();
+        trap::init_hart();
 
         println!("hart {} ready", hartid);
     }

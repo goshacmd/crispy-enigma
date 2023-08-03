@@ -119,13 +119,14 @@ extern "C" fn s_trap_handler() {
                 }
 
                 // acknowledge software interrupt by clearning SSIE bit in sip
-                let mut sip = s_csr::sip();
-                sip.set_supervisor_soft(false);
-                s_csr::set_sip(sip);
+                s_csr::set_sip(s_csr::sip().set_supervisor_soft(false));
             }
             _ => println!("other interrupt: {:?}", int),
         },
-        s_csr::STrap::Exception(exc) => println!("exception occurred: {:?}", exc),
+        s_csr::STrap::Exception(exc) => {
+            // TODO: handle exceptions in kernel and user code differently
+            panic!("exception occurred: {:?}", exc)
+        }
     }
 }
 
