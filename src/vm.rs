@@ -102,7 +102,7 @@ impl RootPageTable {
     }
 
     #[inline]
-    pub fn ppn(&self) -> PPN {
+    fn ppn(&self) -> PPN {
         self.0.ppn()
     }
 
@@ -119,19 +119,19 @@ impl RootPageTable {
             return Err(AllocationError::MapNonAligned);
         }
 
-        let mut entry2 = self.0.nth_entry_mut(virt_addr.vpn2() as usize);
+        let entry2 = self.0.nth_entry_mut(virt_addr.vpn2() as usize);
         match entry2.init_table_if_needed() {
             Ok(_) => {}
             Err(err) => return Err(AllocationError::PageError(err)),
         };
-        let mut entry1 = entry2
+        let entry1 = entry2
             .pointed_to_page_table_mut()
             .nth_entry_mut(virt_addr.vpn1() as usize);
         match entry1.init_table_if_needed() {
             Ok(_) => {}
             Err(err) => return Err(AllocationError::PageError(err)),
         };
-        let mut entry0 = entry1
+        let entry0 = entry1
             .pointed_to_page_table_mut()
             .nth_entry_mut(virt_addr.vpn0() as usize);
         entry0.init_leaf(phys_addr.ppn(), permissions, user_mode_accessible);
@@ -245,12 +245,12 @@ impl PageTable {
     }
 
     /// Get an entry by its index (mutable)
-    pub fn nth_entry_mut(&mut self, n: usize) -> &mut PageTableEntry {
+    fn nth_entry_mut(&mut self, n: usize) -> &mut PageTableEntry {
         &mut self.entries[n]
     }
 
     /// Get an entry by its index
-    pub fn nth_entry(&self, n: usize) -> &PageTableEntry {
+    fn nth_entry(&self, n: usize) -> &PageTableEntry {
         &self.entries[n]
     }
 }
