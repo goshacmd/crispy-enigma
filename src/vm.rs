@@ -25,7 +25,11 @@ impl From<kmem::AllocationError> for AllocationError {
 pub fn init() {
     assert!(
         core::mem::size_of::<PageTable>() == PAGE_SIZE,
-        "vm: page table size is not what it was expected"
+        "vm: page table size is not what was expected"
+    );
+    assert!(
+        core::mem::size_of::<PageTableEntry>() == 8,
+        "vm: page table entry size is not what was expected"
     );
     let page = kmem::alloc().expect("vm: failed to allocate a page for kernel");
     unsafe {
