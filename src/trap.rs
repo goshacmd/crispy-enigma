@@ -66,6 +66,19 @@ pub fn interrupts_enabled() -> bool {
     s_csr::sstatus().sie()
 }
 
+/// Run the passed closure by pausing interrupts before execution and unpausing after.
+/// Calls to `without_interrupts` are ok to nest. See comment for `pause_interrupts`
+pub fn without_interrupts<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    pause_interrupts();
+    let ret = f();
+    unpause_interrupts();
+    return ret;
+}
+
+/// If possible, prefer `without_interrupts`.
 /// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
 /// Interrupts are actually unpaused when number of pauses and unpauses are equal.
 /// If interrupts were initially off, then they will stay off

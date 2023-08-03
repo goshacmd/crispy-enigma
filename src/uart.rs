@@ -61,13 +61,13 @@ impl Uart {
     /// Suitable for kernel use only as it does not use interrupts
     pub fn putc_sync(&self, ch: char) {
         // TODO: see xv6 for interrupts, buffers, locks, and more. separate impl for kernel code and non-kernel code
-        trap::pause_interrupts();
-        let ptr = self.mem_ptr();
-        while !self.can_write_to_lcr() {}
-        unsafe {
-            ptr.add(0).write_volatile(ch as u8);
-        }
-        trap::unpause_interrupts();
+        trap::without_interrupts(|| {
+            let ptr = self.mem_ptr();
+            while !self.can_write_to_lcr() {}
+            unsafe {
+                ptr.add(0).write_volatile(ch as u8);
+            }
+        });
     }
 
     /// Suitable for kernel use only as it does not use interrupts
