@@ -54,30 +54,17 @@ impl PhysicalPageAllocator {
         self.base_addr = heap_start;
         self.end_addr = heap_end;
 
-        for (_page_idx, page_start_ptr) in
-            PhysicalPageAllocator::all_pages(self.base_addr.as_byte_ptr_mut(), self.num_pages())
-        {
+        let first_page_ptr = self.first_page_ptr();
+        let all_pages = (0..self.num_pages()).map(|page_idx| {
+            return unsafe { first_page_ptr.add(page_idx).cast::<u8>() };
+        });
+
+        for page_start_ptr in all_pages {
             let page = PhysicalPage::from_memory_start_ptr(page_start_ptr);
             self.free_page(page);
         }
 
         Ok(())
-    }
-
-    /// Iterator of all pages within heap memory. Implemented as a static method with explicit arguments
-    /// instead of as a method in order to avoid compiler errors about simultaneous immutable and mutable reference use.
-    fn all_pages<'a>(
-        base_addr_ptr: *mut u8,
-        num_pages: usize,
-    ) -> impl Iterator<Item = (usize, *mut u8)> {
-        let first_page_ptr = base_addr_ptr.cast::<RawPage>();
-        let all_pages = (0..num_pages).map(move |page_idx| {
-            let page_start_ptr = unsafe { first_page_ptr.add(page_idx).cast::<u8>() };
-            return (page_idx, page_start_ptr);
-        });
-
-        let iter = core::iter::IntoIterator::into_iter(all_pages);
-        return iter;
     }
 
     #[inline]

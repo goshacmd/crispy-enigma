@@ -7,7 +7,7 @@ use crate::kernel::get_hartid;
 use crate::platform::QemuVirtMachine;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},
-    s_csr,
+    s_csr::{self, STrap},
 };
 use crate::spinlock::Spinlock;
 
@@ -122,7 +122,7 @@ extern "C" fn s_trap_handler() {
     let scause = s_csr::scause();
 
     match scause.trap() {
-        s_csr::STrap::Interrupt(int) => match int {
+        STrap::Interrupt(int) => match int {
             // means it's machine-level-forwarded timer interrupt
             s_csr::Interrupt::SupervisorSoft => {
                 if get_hartid() == 0 {
@@ -134,7 +134,7 @@ extern "C" fn s_trap_handler() {
             }
             _ => println!("other interrupt: {:?}", int),
         },
-        s_csr::STrap::Exception(exc) => {
+        STrap::Exception(exc) => {
             // TODO: handle exceptions in kernel and user code differently
             panic!("exception occurred: {:?}", exc)
         }
