@@ -5,8 +5,8 @@
 
 use bit_field::BitField;
 
+use crate::memory::Address;
 use crate::trap;
-use crate::util::Address;
 
 pub struct Uart {
     base_address: Address,

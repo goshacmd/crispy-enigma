@@ -5,10 +5,10 @@ use core::include_str;
 
 use crate::{
     kernel,
+    memory::Address,
     platform::QemuVirtMachine,
     riscv::m_csr::{self, TrapMode, Tvec},
     riscv::{mret, s_csr},
-    util::Address,
 };
 
 global_asm!(include_str!("boot.S"));

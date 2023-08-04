@@ -5,11 +5,10 @@ use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console;
-use crate::kmem;
+use crate::memory;
 use crate::platform::QemuVirtMachine;
 use crate::trap;
 use crate::uart::Uart;
-use crate::vm;
 
 /// Current hart ID. machine mode starter puts hartid into tp register, which this helper reads
 #[inline]
@@ -49,17 +48,17 @@ pub extern "C" fn kmain() {
         println!("kernel is booting, hart {}", hartid);
         println!("  UART initialized");
 
-        kmem::init();
-        let kmem_stats = kmem::stats();
+        memory::phys::init();
+        let kmem_stats = memory::phys::stats();
         println!(
             "  kernel page table initialized, total pages: {}, physical memory {:#x} - {:#x}",
             kmem_stats.num_pages, kmem_stats.phys_start, kmem_stats.phys_end,
         );
 
-        vm::init();
+        memory::vm::init();
         // FIXME: this should not break! something is wrong
         // vm::print_debug_info(vm::get_kernel_page_table());
-        vm::init_hart();
+        memory::vm::init_hart();
         println!("  virtual memory initialized");
 
         trap::init();
@@ -74,7 +73,7 @@ pub extern "C" fn kmain() {
 
         println!("hart {} starting", hartid);
 
-        vm::init_hart();
+        memory::vm::init_hart();
         trap::init_hart();
 
         println!("hart {} ready", hartid);

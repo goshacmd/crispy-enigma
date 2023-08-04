@@ -2,7 +2,7 @@
 
 /// QEMU virtual machine is the only one supported
 pub mod QemuVirtMachine {
-    use crate::util::Address;
+    use crate::memory::Address;
 
     pub const HARTS: usize = 4;
 
@@ -14,8 +14,6 @@ pub mod QemuVirtMachine {
     pub const RAM_SIZE: Address = Address(256 * 1024 * 1024); // 256mb
     pub const KERNEL_START: Address = Address(0x8000_0000); // TODO: use _memory_start from linker script
                                                             // followed by unused RAM
-
-    pub const PAGE_SIZE: usize = 0x1000; // 4kb
 
     pub fn TEXT_END() -> Address {
         Address(unsafe { _TEXT_END as usize })

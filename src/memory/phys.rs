@@ -1,0 +1,70 @@
+//! Kernel's physical memory allocator singleton and associated functions
+// TODO: heap allocator based on Allocator so that kernel can use the heap for its internal needs, too?
+
+use super::address::Address;
+pub use super::physical_page_allocator::{AllocationError, PhysicalPage, PhysicalPageAllocator};
+use super::PAGE_SIZE;
+use crate::platform::QemuVirtMachine::{HEAP_END, HEAP_START};
+
+static mut PHYSICAL_PAGE_ALLOCATOR: PhysicalPageAllocator = PhysicalPageAllocator::empty();
+
+fn get_allocator() -> &'static mut PhysicalPageAllocator {
+    unsafe { &mut PHYSICAL_PAGE_ALLOCATOR }
+}
+
+/// Allocates a single 4096-byte page
+pub fn alloc() -> Result<PhysicalPage, AllocationError> {
+    get_allocator().alloc_page()
+}
+
+/// Frees a page
+pub fn free(page: PhysicalPage) {
+    get_allocator().free_page(page);
+}
+
+pub struct Stats {
+    pub num_pages: usize,
+    pub allocated_pages: usize,
+    pub phys_start: Address,
+    pub phys_end: Address,
+}
+/// Exposes some stats about current allocator
+pub fn stats() -> Stats {
+    let alloc = get_allocator();
+    Stats {
+        num_pages: alloc.num_pages(),
+        allocated_pages: alloc.allocated_count(),
+        phys_start: alloc.base_addr,
+        phys_end: alloc.end_addr,
+    }
+}
+
+#[must_use]
+pub fn init() {
+    assert!(PAGE_SIZE == 4096, "kmem: unsupported machine page size");
+
+    if let Err(err) = get_allocator().init(HEAP_START(), HEAP_END()) {
+        panic!("kmem: {}", err);
+    }
+}
+
+/// Dev helper
+pub fn print_debug_info() {
+    let allocator = get_allocator();
+    let stats = stats();
+
+    let available_pages = stats.num_pages - stats.allocated_pages;
+    let page_size = PAGE_SIZE;
+
+    println!(
+    "\nkmem stats:\nphysical memory {:#x} -> {:#x}\nallocated: {:>6} pages  ({:>10} bytes)\navailable: {:>6} pages  ({:>10} bytes)\ntotal:     {:>6} pages  ({:>10} bytes)\n",
+    stats.phys_start,
+    stats.phys_end,
+    stats.allocated_pages,
+    stats.allocated_pages * page_size,
+    available_pages,
+    available_pages * page_size,
+    stats.num_pages,
+    stats.num_pages * page_size,
+);
+}

@@ -11,7 +11,7 @@ pub struct Spinlock {
 }
 
 impl Spinlock {
-    pub fn new() -> Spinlock {
+    pub const fn new() -> Spinlock {
         Spinlock {
             locked: AtomicBool::new(false),
             holding_hartid: None,
