@@ -11,7 +11,6 @@ use crate::riscv::{
 };
 use crate::spinlock::Spinlock;
 
-#[must_use]
 pub fn init() {
     let tick_lock = Spinlock::new();
     unsafe {
@@ -25,7 +24,6 @@ fn get_tick_lock() -> &'static mut Spinlock {
     unsafe { TICK_LOCK.assume_init_mut() }
 }
 
-#[must_use]
 pub fn init_hart() {
     let handler_addr = addr_of_asm_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
@@ -127,7 +125,7 @@ extern "C" fn s_trap_handler() {
         s_csr::STrap::Interrupt(int) => match int {
             // means it's machine-level-forwarded timer interrupt
             s_csr::Interrupt::SupervisorSoft => {
-                if (get_hartid() == 0) {
+                if get_hartid() == 0 {
                     clock_interrupt();
                 }
 
@@ -143,16 +141,16 @@ extern "C" fn s_trap_handler() {
     }
 }
 
-static mut ticks: u64 = 0;
+static mut TICKS: u64 = 0;
 fn clock_interrupt() {
     let lock = get_tick_lock();
     lock.acquire();
     unsafe {
-        ticks += 1;
+        TICKS += 1;
         // FIXME: appears to call more frequently than it should
         // FIXME: remove, this is just temporary for testing
-        if ticks % 10 == 0 {
-            println!("{} ticks ({} sec)", ticks, ticks / 10);
+        if TICKS % 10 == 0 {
+            println!("{} ticks ({} sec)", TICKS, TICKS / 10);
         }
     }
     lock.release();

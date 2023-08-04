@@ -22,7 +22,6 @@ impl From<phys::AllocationError> for AllocationError {
 }
 
 /// Sets up kernel's page table and mappings, should only be done once
-#[must_use]
 pub fn init() {
     assert!(
         core::mem::size_of::<RawPageTable>() == PAGE_SIZE,
@@ -32,7 +31,8 @@ pub fn init() {
         core::mem::size_of::<RawPageTableEntry>() == 8,
         "vm: page table entry size is not what was expected"
     );
-    let mut page = phys::alloc().expect("vm: failed to allocate a page for kernel");
+
+    let page = phys::alloc().expect("vm: failed to allocate a page for kernel");
     unsafe {
         KERNEL_ROOT_PAGE_TABLE.write(RootPageTable::from_physical_page(page));
     }
@@ -49,6 +49,7 @@ pub fn init() {
             false,
         )
         .expect("vm: could not map UART region for the kernel");
+
     // - kernel text & executable (read & exec)
     kern_table
         .map_many_pages(
@@ -59,6 +60,7 @@ pub fn init() {
             false,
         )
         .expect("vm: could not map kernel executable region for the kernel");
+
     // - the rest of the physical memory that we'll be using (read & write)
     kern_table
         .map_many_pages(
@@ -74,7 +76,6 @@ pub fn init() {
 }
 
 /// Configures current hart to enable kernel page table mapping
-#[must_use]
 pub fn init_hart() {
     sfence_vma_all();
     let satp = s_csr::Satp::new(

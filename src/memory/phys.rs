@@ -39,7 +39,6 @@ pub fn stats() -> Stats {
     }
 }
 
-#[must_use]
 pub fn init() {
     assert!(PAGE_SIZE == 4096, "kmem: unsupported machine page size");
 

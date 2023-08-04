@@ -78,7 +78,9 @@ impl LowerHex for Address {
     }
 }
 
-/// PPN is `address << 12` (aka / 4096). A separate struct is used to give meaning and distinguish from Address, etc
+/// Physical page number
+///
+/// PPN value is `address << 12` (aka / 4096). A separate struct is used to give meaning and distinguish from Address, etc
 pub struct PPN(usize);
 impl PPN {
     pub fn from_value(value: u64) -> PPN {

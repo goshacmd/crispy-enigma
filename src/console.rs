@@ -7,7 +7,6 @@ use crate::uart::Uart;
 use core::fmt::{write, Write};
 use core::mem::MaybeUninit;
 
-#[must_use]
 pub fn init(uart: &'static mut Uart) {
     let console = Console::new(uart);
     unsafe { CONSOLE_SINGLETON.write(console) };
