@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::console;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
+use crate::plic;
 use crate::trap;
 use crate::uart::Uart;
 
@@ -44,6 +45,8 @@ pub extern "C" fn kmain() {
         unsafe { UART_SINGLETON.write(uart) };
 
         console::init(get_uart());
+        // TODO: not ideal to have here, but putting this into `console::init` was giving borrow check errors
+        get_uart().add_input_receiver(console::get());
 
         println!("kernel is booting, hart {}", hartid);
         println!("  UART initialized");
@@ -57,13 +60,16 @@ pub extern "C" fn kmain() {
 
         memory::vm::init();
         // FIXME: this should not break! something is wrong
-        // vm::print_debug_info(vm::get_kernel_page_table());
+        // memory::vm::print_debug_info(memory::vm::get_kernel_page_table());
         memory::vm::init_hart();
         println!("  virtual memory initialized");
 
         trap::init();
         trap::init_hart();
         println!("  traps initialized");
+
+        plic::init_hart();
+        println!("  PLIC initialized");
 
         main_hart_signal_init_done();
 
@@ -75,6 +81,7 @@ pub extern "C" fn kmain() {
 
         memory::vm::init_hart();
         trap::init_hart();
+        plic::init_hart();
 
         println!("hart {} ready", hartid);
     }

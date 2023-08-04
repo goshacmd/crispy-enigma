@@ -50,6 +50,17 @@ pub fn init() {
         )
         .expect("vm: could not map UART region for the kernel");
 
+    // - PLIC registers (read & write)
+    kern_table
+        .map_many_pages(
+            VirtualAddress::new(QemuVirtMachine::PLIC),
+            PhysicalAddress::new(QemuVirtMachine::PLIC),
+            1024,
+            Permissions::ReadWrite,
+            false,
+        )
+        .expect("vm: could not map PLIC region for the kernel");
+
     // - kernel text & executable (read & exec)
     kern_table
         .map_many_pages(

@@ -30,6 +30,7 @@ mod kernel;
 mod machine_entry;
 mod memory;
 mod platform;
+mod plic;
 mod riscv;
 mod spinlock;
 mod trap;

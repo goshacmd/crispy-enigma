@@ -9,7 +9,8 @@ pub mod QemuVirtMachine {
     // memory layout
     pub const BOOT_ROM: Address = Address(0x0000_1000);
     pub const CLINT: Address = Address(0x0200_0000);
-    pub const PLIC: Address = Address(0x0C00_0000);
+    pub const PLIC: Address = Address(0x0c00_0000);
+    pub const PLIC_UART_ID: u32 = 10;
     pub const UART0: Address = Address(0x1000_0000);
     pub const RAM_SIZE: Address = Address(256 * 1024 * 1024); // 256mb
     pub const KERNEL_START: Address = Address(0x8000_0000); // TODO: use _memory_start from linker script

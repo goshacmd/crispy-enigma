@@ -3,8 +3,9 @@
 use core::arch::global_asm;
 use core::mem::MaybeUninit;
 
-use crate::kernel::get_hartid;
+use crate::kernel::{get_hartid, get_uart};
 use crate::platform::QemuVirtMachine;
+use crate::plic;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},
     s_csr::{self, STrap},
@@ -132,6 +133,16 @@ extern "C" fn s_trap_handler() {
                 // acknowledge software interrupt by clearning SSIE bit in sip
                 s_csr::set_sip(s_csr::sip().set_supervisor_soft(false));
             }
+            s_csr::Interrupt::SupervisorExternal => {
+                if let Some(interrupt) = plic::next() {
+                    match interrupt {
+                        QemuVirtMachine::PLIC_UART_ID => get_uart().handle_interrupt(),
+                        _ => println!("unknown PLIC interrupt: id {}", interrupt),
+                    }
+
+                    plic::complete(interrupt);
+                }
+            }
             _ => println!("other interrupt: {:?}", int),
         },
         STrap::Exception(exc) => {
@@ -147,11 +158,6 @@ fn clock_interrupt() {
     lock.acquire();
     unsafe {
         TICKS += 1;
-        // FIXME: appears to call more frequently than it should
-        // FIXME: remove, this is just temporary for testing
-        if TICKS % 10 == 0 {
-            println!("{} ticks ({} sec)", TICKS, TICKS / 10);
-        }
     }
     lock.release();
 }

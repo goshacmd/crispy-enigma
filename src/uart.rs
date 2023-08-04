@@ -10,6 +10,7 @@ use crate::trap;
 
 pub struct Uart {
     base_address: Address,
+    receiver: Option<&'static mut dyn UartReceiver>,
 }
 
 const LCR: usize = 3; // line control register
@@ -20,7 +21,10 @@ const IER: usize = 1; // interrupt enable register
 const IER_DISABLE: u8 = 0b00000000;
 const IER_RECEIVE_ENABLE: u8 = 0b01;
 const IER_TRANSMIT_ENABLE: u8 = 0b10;
+const RHR: usize = 0; // receive holding register (input)
+const THR: usize = 0; // transmit holding register (output)
 const LSR: usize = 5; // line status register
+const LSR_RETRIEVE_DATA_READY_BIT: usize = 0;
 const LSR_TRANSMIT_HOLDING_EMPTY_BIT: usize = 5;
 
 // FIXME: this breaks if attempting to print too much at once
@@ -28,7 +32,10 @@ const LSR_TRANSMIT_HOLDING_EMPTY_BIT: usize = 5;
 impl Uart {
     /// UART is memory-mapped, accepts base address of UART device in memory
     pub fn new(base_address: Address) -> Uart {
-        Uart { base_address }
+        Uart {
+            base_address,
+            receiver: None,
+        }
     }
 
     fn mem_ptr(&self) -> *mut u8 {
@@ -44,9 +51,17 @@ impl Uart {
             ptr.add(LCR).write_volatile(LCR_EIGHT_BITS);
             // Enable FIFO
             ptr.add(FCR).write_volatile(FCR_FIFO_ENABLE);
-            // TODO: enable interrupts
+            // Enable transmit and receive interrupts
+            ptr.add(IER)
+                .write_volatile(IER_TRANSMIT_ENABLE | IER_RECEIVE_ENABLE);
             // TODO: baude/divisor
         }
+    }
+
+    /// UART will notify its listener when new characters arrive
+    // TODO: replace with single-producer-multiple-consumers (spmc) / bus instead?
+    pub fn add_input_receiver(&mut self, receiver: &'static mut dyn UartReceiver) {
+        self.receiver = Some(receiver);
     }
 
     fn can_write_to_lcr(&self) -> bool {
@@ -58,19 +73,19 @@ impl Uart {
         }
     }
 
-    /// Suitable for kernel use only as it does not use interrupts
+    /// Suitable for kernel use as it does not use interrupts
     pub fn putc_sync(&self, ch: char) {
         // TODO: see xv6 for interrupts, buffers, locks, and more. separate impl for kernel code and non-kernel code
         trap::without_interrupts(|| {
             let ptr = self.mem_ptr();
             while !self.can_write_to_lcr() {}
             unsafe {
-                ptr.add(0).write_volatile(ch as u8);
+                ptr.add(THR).write_volatile(ch as u8);
             }
         });
     }
 
-    /// Suitable for kernel use only as it does not use interrupts
+    /// Suitable for kernel use as it does not use interrupts
     pub fn puts_sync(&self, s: &str) {
         for char in s.chars() {
             if char == '\n' {
@@ -81,7 +96,39 @@ impl Uart {
         }
     }
 
+    // TODO: interrupt-based read flow
+
+    /// Read one character from UART
+    fn getc(&self) -> Option<char> {
+        let ptr = self.mem_ptr();
+        unsafe {
+            let has_data = ptr
+                .add(LSR)
+                .read_volatile()
+                .get_bit(LSR_RETRIEVE_DATA_READY_BIT);
+            if (has_data) {
+                Some(ptr.add(RHR).read_volatile() as char)
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn handle_interrupt(&mut self) {
+        while let Some(ch) = self.getc() {
+            // TODO: handle new char
+            if let Some(receiver) = &mut self.receiver {
+                receiver.receive_uart_char(ch);
+            }
+        }
+        // TODO: notify console?
+    }
+
     // TODO: read input
 
-    // TODO: queue based read&write for non-kernel use
+    // TODO: buffering / queue based read&write for non-kernel use
+}
+
+pub trait UartReceiver {
+    fn receive_uart_char(&mut self, ch: char);
 }
