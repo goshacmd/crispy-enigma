@@ -104,6 +104,7 @@ fn pages_between(from: Address, to: Address) -> usize {
 ///
 /// Its methods only make sense at the root table level.
 /// Only this struct is exposed outside of `vm` module
+#[repr(transparent)]
 pub struct RootPageTable(PageTable);
 impl RootPageTable {
     /// Initializes a page table from a given page by zeroing its contents
@@ -171,10 +172,14 @@ impl RootPageTable {
     /// Free all page tables as well as memory pages, except for `root` (self)
     pub fn unmap_all(&mut self) {
         for mut level2_entry in self.0.valid_entries_iter_mut() {
-            let level1_table = &mut level2_entry.pointed_to_page_table();
+            let level1_table = &mut level2_entry
+                .pointed_to_page_table()
+                .expect("could not find level 1 page table");
 
             for mut level1_entry in level1_table.valid_entries_iter_mut() {
-                let level0_table = &mut level1_entry.pointed_to_page_table();
+                let level0_table = &mut level1_entry
+                    .pointed_to_page_table()
+                    .expect("could not find level 0 page table");
 
                 for mut level0_entry in level0_table.valid_entries_iter_mut() {
                     level0_entry.invalidate_and_free_pointed_to_physical_page();
@@ -216,6 +221,7 @@ impl RootPageTable {
 const ENTRIES_PER_TABLE: usize = 512;
 type RawPageTable = [RawPageTableEntry; ENTRIES_PER_TABLE];
 
+#[repr(transparent)]
 pub struct PageTable {
     mem_ptr: *mut RawPageTable,
 }
@@ -251,10 +257,9 @@ impl PageTable {
         let mut entry = self.vpn_segment_entry(vpn_segment);
 
         if entry.valid() {
-            if entry.is_leaf() {
-                panic!("vm: cannot initialize subtable inside a valid leaf entry")
-            }
-            return Ok(entry.pointed_to_page_table());
+            return Ok(entry
+                .pointed_to_page_table()
+                .expect("vm: cannot initialize subtable inside a valid leaf entry"));
         }
 
         // Allocate a new page
@@ -268,7 +273,7 @@ impl PageTable {
 
         entry.set_next_level_page_table_pointer(PPN::from_address(page.addr()));
 
-        Ok(entry.pointed_to_page_table())
+        Ok(entry.pointed_to_page_table().unwrap())
     }
 
     /// Init `n`th entry as an entry pointing to a data page (leaf entry).
@@ -290,10 +295,7 @@ impl PageTable {
     /// Returns a lower-level page table for the VPN segment, but only if the entry is marked as valid and is non-leaf
     fn get_subtable_for_vpn_segment(&self, vpn_segment: usize) -> Option<PageTable> {
         let entry = self.vpn_segment_entry(vpn_segment);
-        if !entry.valid() || entry.is_leaf() {
-            return None;
-        }
-        Some(entry.pointed_to_page_table())
+        return entry.pointed_to_page_table();
     }
 
     /// Get an entry by its index (VPN segment)
@@ -378,6 +380,7 @@ impl Permissions {
 /// See https://five-embeddev.com/riscv-isa-manual/latest/supervisor.html#sec:sv39
 type RawPageTableEntry = u64;
 
+#[repr(transparent)]
 struct PageTableEntry {
     mem_ptr: *mut RawPageTableEntry,
 }
@@ -495,23 +498,31 @@ impl PageTableEntry {
 
     /// Free the physical page that this entry points to
     fn invalidate_and_free_pointed_to_physical_page(&mut self) {
-        phys::free(self.pointed_to_physical_page());
+        phys::free(
+            self.pointed_to_physical_page()
+                .expect("cannot free pointed physical page of an invalid page table entry"),
+        );
         self.set_valid(false);
     }
 
     /// Get the physical page that this table entry points to.
     /// In case of leaf entries, that would be the data page;
     /// in case of non-leaf entries, that would be a page containing another level of page table
-    fn pointed_to_physical_page(&mut self) -> phys::PhysicalPage {
-        phys::PhysicalPage::from_memory_start_ptr(self.ppn().to_page_start_ptr())
+    fn pointed_to_physical_page(&mut self) -> Option<phys::PhysicalPage> {
+        if !self.valid() {
+            return None;
+        }
+        Some(phys::PhysicalPage::from_memory_start_ptr(
+            self.ppn().to_page_start_ptr(),
+        ))
     }
 
-    /// Get the page table that this table entry points to. Will panic if called on a non-leaf entry
-    fn pointed_to_page_table(&self) -> PageTable {
-        if self.is_leaf() {
-            panic!("leaf table entires do not point to tables");
+    /// Get the page table that this table entry points to. Will return None if called on a non-leaf entry
+    fn pointed_to_page_table(&self) -> Option<PageTable> {
+        if !self.valid() || self.is_leaf() {
+            return None;
         }
-        PageTable::from_ppn(self.ppn())
+        Some(PageTable::from_ppn(self.ppn()))
     }
 }
 
@@ -534,7 +545,12 @@ pub fn print_debug_info(root: &RootPageTable) {
             "-- LEVEL 1 (@ frame {:#12x})",
             sub2_entry.ppn().to_address()
         );
-        for (sub1_idx, sub1_entry) in sub2_entry.pointed_to_page_table().iter().enumerate() {
+        for (sub1_idx, sub1_entry) in sub2_entry
+            .pointed_to_page_table()
+            .expect("could not find level 1 page table")
+            .iter()
+            .enumerate()
+        {
             if !sub1_entry.valid() {
                 continue;
             }
@@ -549,7 +565,12 @@ pub fn print_debug_info(root: &RootPageTable) {
                 "--- LEVEL 0 (@ frame {:#12x})",
                 sub1_entry.ppn().to_address()
             );
-            for (sub0_idx, sub0_entry) in sub1_entry.pointed_to_page_table().iter().enumerate() {
+            for (sub0_idx, sub0_entry) in sub1_entry
+                .pointed_to_page_table()
+                .expect("could not find level 0 page table")
+                .iter()
+                .enumerate()
+            {
                 if !sub0_entry.valid() {
                     continue;
                 }

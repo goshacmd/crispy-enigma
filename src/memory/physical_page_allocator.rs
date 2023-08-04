@@ -212,6 +212,7 @@ impl FreeListEntry {
 type RawPage = [u8; PAGE_SIZE];
 
 /// Represents a single physical page as a block of 4096 bytes
+#[repr(transparent)]
 pub struct PhysicalPage {
     mem_ptr: *mut RawPage,
 }
