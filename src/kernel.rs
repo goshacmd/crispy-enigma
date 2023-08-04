@@ -11,6 +11,11 @@ use crate::plic;
 use crate::trap;
 use crate::uart::Uart;
 
+// TODOs:
+// - locks around console / deadlock
+// - heap memory allocator for kernel's own needs
+// - testing
+
 /// Current hart ID. machine mode starter puts hartid into tp register, which this helper reads
 #[inline]
 pub fn get_hartid() -> u8 {
@@ -36,7 +41,7 @@ fn wait_for_main_hart_init_signal() {
 }
 
 #[no_mangle]
-pub extern "C" fn kmain() {
+pub extern "C" fn kmain() -> ! {
     let hartid = get_hartid();
 
     if hartid == 0 {
@@ -45,8 +50,6 @@ pub extern "C" fn kmain() {
         unsafe { UART_SINGLETON.write(uart) };
 
         console::init(get_uart());
-        // TODO: not ideal to have here, but putting this into `console::init` was giving borrow check errors
-        get_uart().add_input_receiver(console::get());
 
         println!("kernel is booting, hart {}", hartid);
         println!("  UART initialized");
@@ -59,7 +62,7 @@ pub extern "C" fn kmain() {
         );
 
         memory::vm::init();
-        // FIXME: this should not break! something is wrong
+        // FIXME: console printing deadlocks if this is used
         // memory::vm::print_debug_info(memory::vm::get_kernel_page_table());
         memory::vm::init_hart();
         println!("  virtual memory initialized");

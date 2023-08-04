@@ -15,15 +15,15 @@ pub struct PhysicalPageAllocator {
     /// Range of physical memory that this allocator can exercise control over and give pages from
     pub base_addr: Address,
     pub end_addr: Address,
-    /// We don't want multiple kernel harts to be allocating pages simultaneously
-    lock: Spinlock,
     /// Track which pages are free, using a linked list.
     ///
     /// Heap memory is divided into equally-sized pages. The allocator keeps track of free pages by
     /// reinterpreting page memory as free list entry, thereby reducing the memory necessary to maintain this structure.
     /// Since a page can only be in free list if it's unused, it's fine to interpret that memory some other way.
     /// Thus, the only footprint of FreeList are its capacity field and its `head` pointer
-    freelist: FreeList, // TODO: mutex/lock around free list specifically, not for allocator itself
+    ///
+    /// We don't want multiple kernel harts to be allocating pages simultaneously so it's wrapped inside a lock
+    freelist: Spinlock<FreeList>,
 }
 impl PhysicalPageAllocator {
     /// Initializes an empty allocator. You should call `init` before actually using it
@@ -31,8 +31,7 @@ impl PhysicalPageAllocator {
         PhysicalPageAllocator {
             base_addr: Address(0),
             end_addr: Address(0),
-            lock: Spinlock::new(),
-            freelist: FreeList::new(),
+            freelist: Spinlock::new(FreeList::new()),
         }
     }
 
@@ -98,19 +97,17 @@ impl PhysicalPageAllocator {
 
         page.fill_with_junk(1);
 
-        self.lock.acquire();
+        let mut freelist = self.freelist.lock();
 
         let fl_entry_ref = page.as_freelist_entry_ref();
-        self.freelist.prepend(fl_entry_ref);
-
-        self.lock.release();
+        freelist.prepend(fl_entry_ref);
     }
 
     /// Allocate a new 4096-byte page
     pub fn alloc_page(&mut self) -> Result<PhysicalPage, AllocationError> {
-        self.lock.acquire();
+        let mut freelist = self.freelist.lock();
 
-        let alloc_result = match self.freelist.pop_head() {
+        let alloc_result = match freelist.pop_head() {
             Some(fl_entry) => {
                 let mut page = fl_entry.as_physical_page();
                 page.fill_with_junk(5);
@@ -119,15 +116,13 @@ impl PhysicalPageAllocator {
             None => Err(AllocationError::NoMoreMemory),
         };
 
-        self.lock.release();
-
         alloc_result
     }
 
     /// Get number of available pages
     #[inline]
     pub fn available_count(&self) -> usize {
-        self.freelist.len
+        self.freelist.lock().len
     }
 
     /// Get number of allocated pages

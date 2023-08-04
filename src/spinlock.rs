@@ -1,28 +1,89 @@
 //! Simple spinlock implementation, one for each hart
 
+use core::cell::{Cell, UnsafeCell};
+use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::kernel::get_hartid;
 use crate::trap;
 
-pub struct Spinlock {
-    locked: AtomicBool,
-    holding_hartid: Option<u8>,
+pub struct Spinlock<T> {
+    inner_data: UnsafeCell<T>,
+    raw_lock: RawSpinlock,
+}
+impl<T> Spinlock<T> {
+    pub const fn new(initial: T) -> Self {
+        Spinlock {
+            inner_data: UnsafeCell::new(initial),
+            raw_lock: RawSpinlock::new(),
+        }
+    }
+
+    pub fn lock(&self) -> SpinlockGuard<'_, T> {
+        self.raw_lock.acquire();
+        SpinlockGuard { lock: self }
+    }
+
+    fn _release(&self) {
+        self.raw_lock.release();
+    }
 }
 
-impl Spinlock {
-    pub const fn new() -> Spinlock {
-        Spinlock {
+pub struct SpinlockGuard<'a, T> {
+    lock: &'a Spinlock<T>,
+}
+
+impl<'a, T> Deref for SpinlockGuard<'a, T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        unsafe { &*self.lock.inner_data.get() }
+    }
+}
+
+impl<'a, T> DerefMut for SpinlockGuard<'a, T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        unsafe { &mut *self.lock.inner_data.get() }
+    }
+}
+
+impl<'a, T> Drop for SpinlockGuard<'a, T> {
+    fn drop(&mut self) {
+        self.lock._release()
+    }
+}
+
+impl<T: core::fmt::Debug> core::fmt::Debug for SpinlockGuard<'_, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl<T: core::fmt::Display> core::fmt::Display for SpinlockGuard<'_, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+// TODO: make private
+struct RawSpinlock {
+    locked: AtomicBool,
+    holding_hartid: Cell<Option<u8>>,
+}
+
+impl RawSpinlock {
+    const fn new() -> Self {
+        RawSpinlock {
             locked: AtomicBool::new(false),
-            holding_hartid: None,
+            holding_hartid: Cell::new(None),
         }
     }
 
     fn is_holding(&self) -> bool {
-        self.locked.load(Ordering::Relaxed) && self.holding_hartid == Some(get_hartid())
+        self.locked.load(Ordering::Relaxed) && self.holding_hartid.get() == Some(get_hartid())
     }
 
-    pub fn acquire(&mut self) {
+    pub fn acquire(&self) {
         trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
 
         if self.is_holding() {
@@ -35,16 +96,15 @@ impl Spinlock {
             != Ok(false)
         {}
 
-        self.holding_hartid = Some(get_hartid());
+        self.holding_hartid.set(Some(get_hartid()))
     }
 
-    pub fn release(&mut self) {
+    pub fn release(&self) {
         if !self.is_holding() {
             panic!("release: not holding");
         }
 
-        self.holding_hartid = None;
-
+        self.holding_hartid.set(None);
         self.locked.store(false, Ordering::Release);
 
         trap::unpause_interrupts(); // restore interrupts

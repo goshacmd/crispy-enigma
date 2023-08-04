@@ -5,13 +5,9 @@
 
 use bit_field::BitField;
 
+use crate::console;
 use crate::memory::Address;
 use crate::trap;
-
-pub struct Uart {
-    base_address: Address,
-    receiver: Option<&'static mut dyn UartReceiver>,
-}
 
 const LCR: usize = 3; // line control register
 const LCR_EIGHT_BITS: u8 = 0b11;
@@ -29,13 +25,14 @@ const LSR_TRANSMIT_HOLDING_EMPTY_BIT: usize = 5;
 
 // FIXME: this breaks if attempting to print too much at once
 
+pub struct Uart {
+    base_address: Address,
+}
+
 impl Uart {
     /// UART is memory-mapped, accepts base address of UART device in memory
     pub fn new(base_address: Address) -> Uart {
-        Uart {
-            base_address,
-            receiver: None,
-        }
+        Uart { base_address }
     }
 
     fn mem_ptr(&self) -> *mut u8 {
@@ -56,12 +53,6 @@ impl Uart {
                 .write_volatile(IER_TRANSMIT_ENABLE | IER_RECEIVE_ENABLE);
             // TODO: baude/divisor
         }
-    }
-
-    /// UART will notify its listener when new characters arrive
-    // TODO: replace with single-producer-multiple-consumers (spmc) / bus instead?
-    pub fn add_input_receiver(&mut self, receiver: &'static mut dyn UartReceiver) {
-        self.receiver = Some(receiver);
     }
 
     fn can_write_to_lcr(&self) -> bool {
@@ -117,8 +108,9 @@ impl Uart {
     pub fn handle_interrupt(&mut self) {
         while let Some(ch) = self.getc() {
             // TODO: handle new char
-            if let Some(receiver) = &mut self.receiver {
-                receiver.receive_uart_char(ch);
+            // TODO: avoid entangling with console
+            {
+                console::get().lock().receive_uart_char(ch)
             }
         }
         // TODO: notify console?

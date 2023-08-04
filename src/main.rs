@@ -8,7 +8,9 @@ macro_rules! print
 {
 	($($args:tt)+) => ({
 			use core::fmt::Write;
-			let _ = write!(crate::console::get(), $($args)+);
+      // FIXME: locks around console are causing deadlock, try memory::vm::print_debug_info(memory::vm::get_kernel_page_table())
+      // Using .lock here will make sure that no two consumers try to write to the console concurrently
+			let _ = write!(crate::console::get().lock(), $($args)+);
 	});
 }
 #[macro_export]

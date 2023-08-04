@@ -1,7 +1,6 @@
 //! Supervisor mode trap handling
 
 use core::arch::global_asm;
-use core::mem::MaybeUninit;
 
 use crate::kernel::{get_hartid, get_uart};
 use crate::platform::QemuVirtMachine;
@@ -12,18 +11,7 @@ use crate::riscv::{
 };
 use crate::spinlock::Spinlock;
 
-pub fn init() {
-    let tick_lock = Spinlock::new();
-    unsafe {
-        TICK_LOCK.write(tick_lock);
-    }
-}
-
-static mut TICK_LOCK: MaybeUninit<Spinlock> = MaybeUninit::uninit();
-#[inline]
-fn get_tick_lock() -> &'static mut Spinlock {
-    unsafe { TICK_LOCK.assume_init_mut() }
-}
+pub fn init() {}
 
 pub fn init_hart() {
     let handler_addr = addr_of_asm_interrupt_handler();
@@ -152,14 +140,10 @@ extern "C" fn s_trap_handler() {
     }
 }
 
-static mut TICKS: u64 = 0;
+static mut TICKS: Spinlock<u64> = Spinlock::new(0);
 fn clock_interrupt() {
-    let lock = get_tick_lock();
-    lock.acquire();
-    unsafe {
-        TICKS += 1;
-    }
-    lock.release();
+    let mut ticks = unsafe { TICKS.lock() };
+    *ticks = 1;
 }
 
 #[inline]
