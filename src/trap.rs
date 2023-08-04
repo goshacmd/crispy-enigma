@@ -110,6 +110,8 @@ extern "C" fn s_trap_handler() {
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
 
+    // TODO: print helpful info in case of kernel exceptions
+
     match scause.trap() {
         STrap::Interrupt(int) => match int {
             // means it's machine-level-forwarded timer interrupt

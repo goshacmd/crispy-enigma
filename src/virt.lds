@@ -6,7 +6,7 @@
 OUTPUT_ARCH( "riscv" )
 ENTRY ( _entry )
 
-PROVIDE(_hart_stack_size = 4K);
+PROVIDE(_hart_stack_size = 16K);
 PROVIDE(_max_hart_id = 4);
 
 MEMORY

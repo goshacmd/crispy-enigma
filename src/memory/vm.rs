@@ -538,7 +538,7 @@ impl PageTableEntry {
 }
 
 pub fn print_debug_info(root: &RootPageTable) {
-    // TODO: why does this break sometimes?
+    // FIXME: this can cause stack overflow
     println!("\npage table at: {:#x}", root.ppn().to_address());
     println!("- LEVEL 2");
     for (sub2_idx, sub2_entry) in root.0.iter().enumerate() {

@@ -12,8 +12,8 @@ use crate::trap;
 use crate::uart::Uart;
 
 // TODOs:
-// - locks around console / deadlock
 // - heap memory allocator for kernel's own needs
+// - grow kernel's stack if needed?
 // - testing
 
 /// Current hart ID. machine mode starter puts hartid into tp register, which this helper reads
@@ -62,8 +62,6 @@ pub extern "C" fn kmain() -> ! {
         );
 
         memory::vm::init();
-        // FIXME: console printing deadlocks if this is used
-        // memory::vm::print_debug_info(memory::vm::get_kernel_page_table());
         memory::vm::init_hart();
         println!("  virtual memory initialized");
 
@@ -73,6 +71,8 @@ pub extern "C" fn kmain() -> ! {
 
         plic::init_hart();
         println!("  PLIC initialized");
+
+        // memory::vm::print_debug_info(memory::vm::get_kernel_page_table());
 
         main_hart_signal_init_done();
 
