@@ -23,28 +23,16 @@ pub fn init_hart() {
     interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
+#[derive(Clone, Copy)]
 struct HartInterruptsStatus {
     num_pauses: isize,
     prev_interrupts_enabled: bool,
 }
-static mut HART_INT_STATUS: [HartInterruptsStatus; QemuVirtMachine::HARTS] = [
-    HartInterruptsStatus {
+static mut HART_INT_STATUS: [HartInterruptsStatus; QemuVirtMachine::HARTS] =
+    [HartInterruptsStatus {
         num_pauses: 0,
         prev_interrupts_enabled: false,
-    },
-    HartInterruptsStatus {
-        num_pauses: 0,
-        prev_interrupts_enabled: false,
-    },
-    HartInterruptsStatus {
-        num_pauses: 0,
-        prev_interrupts_enabled: false,
-    },
-    HartInterruptsStatus {
-        num_pauses: 0,
-        prev_interrupts_enabled: false,
-    },
-];
+    }; QemuVirtMachine::HARTS];
 fn hart_int_status() -> &'static mut HartInterruptsStatus {
     unsafe { &mut HART_INT_STATUS[get_hartid() as usize] }
 }
@@ -152,6 +140,8 @@ fn clock_interrupt() {
 fn addr_of_asm_interrupt_handler() -> u64 {
     _supervisor_interrupt_handler as *const u64 as u64
 }
+
+// TODO: save floating point registers, too?
 
 // Timer interrupts will come here via machine-mode handler, everything else will come here directly.
 // Push all registers onto hart's kernel stack, call Rust handler, then restore registers and sret

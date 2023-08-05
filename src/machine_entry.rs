@@ -52,12 +52,8 @@ extern "C" fn _machine_start() -> ! {
 }
 
 /// Scratch area 5 slots per hart for machine timer interrupts
-static mut TIMER_SCRATCH: [[u64; 5]; QemuVirtMachine::HARTS] = [
-    [0, 0, 0, 0, 0],
-    [0, 0, 0, 0, 0],
-    [0, 0, 0, 0, 0],
-    [0, 0, 0, 0, 0],
-];
+static mut TIMER_SCRATCH: [[u64; 5]; QemuVirtMachine::HARTS] =
+    [[0, 0, 0, 0, 0]; QemuVirtMachine::HARTS];
 
 /// Asks the CPU to send timer interrupts, each hart should perform this.
 /// On RISC-V, they can only be set up in machine mode, and they arrive in machine mode.
