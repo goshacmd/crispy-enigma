@@ -16,8 +16,8 @@ pub enum AllocationError {
     MapNonAligned,
 }
 impl From<phys::AllocationError> for AllocationError {
-    fn from(kmem_error: phys::AllocationError) -> Self {
-        AllocationError::PageError(kmem_error)
+    fn from(phys_error: phys::AllocationError) -> Self {
+        AllocationError::PageError(phys_error)
     }
 }
 
@@ -129,7 +129,7 @@ impl RootPageTable {
         self.0.ppn()
     }
 
-    /// Creates a single map mapping from `virt_addr` to `phys_addr` using `root` page table (allocated with `kmem::alloc`).
+    /// Creates a single map mapping from `virt_addr` to `phys_addr` using `root` page table (allocated with `phys::alloc`).
     /// Both `virt_addr` and `phys_addr` need to be PAGE_SIZE-aligned
     pub fn map_page(
         &mut self,
