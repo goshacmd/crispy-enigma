@@ -95,6 +95,10 @@ impl PPN {
         PPN(addr._as_usize() >> 12)
     }
 
+    pub fn offset_by(&self, offset: usize) -> PPN {
+        PPN(self.0 + offset)
+    }
+
     pub fn to_address(&self) -> Address {
         Address((self.0 << 12) as usize)
     }
@@ -135,12 +139,6 @@ impl PhysicalAddress {
         self.0.is_aligned(PAGE_SIZE)
     }
 
-    /// Constructs a new address by adding N pages (`N*PAGE_SIZE`) to current address
-    #[inline]
-    pub fn offset_by(&self, page_offset: usize) -> PhysicalAddress {
-        PhysicalAddress(self.0.offset(page_offset * PAGE_SIZE))
-    }
-
     #[inline]
     fn bits(&self) -> u64 {
         self.0._as_u64()
@@ -163,6 +161,17 @@ pub struct VPN(usize);
 impl VPN {
     pub fn from_value(virt_page_number: usize) -> VPN {
         VPN(virt_page_number)
+    }
+
+    pub fn from_address(addr: Address) -> VPN {
+        if !addr.is_aligned(PAGE_SIZE) {
+            panic!("cannoty construct a VPN from an unaligned address");
+        }
+        VPN(addr._as_usize() >> 12)
+    }
+
+    pub fn offset_by(&self, offset: usize) -> VPN {
+        VPN(self.0 + offset)
     }
 
     #[inline]
@@ -203,12 +212,6 @@ impl VirtualAddress {
     #[inline]
     pub fn is_aligned(&self) -> bool {
         self.0.is_aligned(PAGE_SIZE)
-    }
-
-    /// Constructs a new address by adding N pages (`N*PAGE_SIZE`) to current address
-    #[inline]
-    pub fn offset_by(&self, page_offset: usize) -> VirtualAddress {
-        VirtualAddress(self.0.offset(page_offset * PAGE_SIZE))
     }
 
     #[inline]

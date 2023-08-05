@@ -13,7 +13,6 @@ use crate::riscv::{s_csr, sfence_vma_all};
 #[derive(Copy, Clone, Debug)]
 pub enum AllocationError {
     PageError(phys::AllocationError),
-    MapNonAligned,
 }
 impl From<phys::AllocationError> for AllocationError {
     fn from(phys_error: phys::AllocationError) -> Self {
@@ -42,8 +41,8 @@ pub fn init() {
     // - UART registers (read & write)
     kern_table
         .map_many_pages(
-            VirtualAddress::new(QemuVirtMachine::UART0),
-            PhysicalAddress::new(QemuVirtMachine::UART0),
+            VPN::from_address(QemuVirtMachine::UART0),
+            PPN::from_address(QemuVirtMachine::UART0),
             1,
             Permissions::ReadWrite,
             false,
@@ -53,8 +52,8 @@ pub fn init() {
     // - PLIC registers (read & write)
     kern_table
         .map_many_pages(
-            VirtualAddress::new(QemuVirtMachine::PLIC),
-            PhysicalAddress::new(QemuVirtMachine::PLIC),
+            VPN::from_address(QemuVirtMachine::PLIC),
+            PPN::from_address(QemuVirtMachine::PLIC),
             1024,
             Permissions::ReadWrite,
             false,
@@ -64,8 +63,8 @@ pub fn init() {
     // - kernel text & executable (read & exec)
     kern_table
         .map_many_pages(
-            VirtualAddress::new(QemuVirtMachine::KERNEL_START),
-            PhysicalAddress::new(QemuVirtMachine::KERNEL_START),
+            VPN::from_address(QemuVirtMachine::KERNEL_START),
+            PPN::from_address(QemuVirtMachine::KERNEL_START),
             pages_between(QemuVirtMachine::KERNEL_START, QemuVirtMachine::TEXT_END()),
             Permissions::ReadExecute,
             false,
@@ -75,8 +74,8 @@ pub fn init() {
     // - the rest of the physical memory that we'll be using (read & write)
     kern_table
         .map_many_pages(
-            VirtualAddress::new(QemuVirtMachine::TEXT_END()),
-            PhysicalAddress::new(QemuVirtMachine::TEXT_END()),
+            VPN::from_address(QemuVirtMachine::TEXT_END()),
+            PPN::from_address(QemuVirtMachine::TEXT_END()),
             pages_between(QemuVirtMachine::TEXT_END(), QemuVirtMachine::HEAP_END()),
             Permissions::ReadWrite,
             false,
@@ -133,23 +132,18 @@ impl RootPageTable {
     /// Both `virt_addr` and `phys_addr` need to be PAGE_SIZE-aligned
     pub fn map_page(
         &mut self,
-        virt_addr: VirtualAddress,
-        phys_addr: PhysicalAddress,
+        vpn: VPN,
+        ppn: PPN,
         permissions: Permissions,
         user_mode_accessible: bool,
     ) -> Result<(), AllocationError> {
-        if !virt_addr.is_aligned() || !phys_addr.is_aligned() {
-            return Err(AllocationError::MapNonAligned);
-        }
-
         let mut level1_table = self
             .0
-            .init_subtable_for_vpn_segment(virt_addr.vpn().index2() as usize)?;
-        let mut level0_table =
-            level1_table.init_subtable_for_vpn_segment(virt_addr.vpn().index1() as usize)?;
+            .init_subtable_for_vpn_segment(vpn.index2() as usize)?;
+        let mut level0_table = level1_table.init_subtable_for_vpn_segment(vpn.index1() as usize)?;
         level0_table.init_leaf_for_vpn_segment(
-            virt_addr.vpn().index0() as usize,
-            phys_addr.ppn(),
+            vpn.index0() as usize,
+            ppn,
             permissions,
             user_mode_accessible,
         );
@@ -160,16 +154,16 @@ impl RootPageTable {
     /// Creates `N` page mappings from `virt_addr .. virt_addr + N*PAGE_SIZE` to `phys_addr .. phys_addr + N*PAGE_SIZE`
     pub fn map_many_pages(
         &mut self,
-        base_virt_addr: VirtualAddress,
-        base_phys_addr: PhysicalAddress,
+        base_vpn: VPN,
+        base_ppn: PPN,
         num_pages: usize,
         permissions: Permissions,
         user_mode_accessible: bool,
     ) -> Result<(), AllocationError> {
         for offset in 0..num_pages {
             let result = self.map_page(
-                base_virt_addr.offset_by(offset),
-                base_phys_addr.offset_by(offset),
+                base_vpn.offset_by(offset),
+                base_ppn.offset_by(offset),
                 permissions,
                 user_mode_accessible,
             );
