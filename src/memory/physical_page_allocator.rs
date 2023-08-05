@@ -1,7 +1,7 @@
 //! Physical memory allocator
 
-use super::Address;
 use super::PAGE_SIZE;
+use super::{Address, PPN};
 use crate::spinlock::Spinlock;
 use core::ptr;
 
@@ -217,21 +217,25 @@ impl PhysicalPage {
         unsafe { self.ptr_start().write_bytes(0, 1) };
     }
 
-    fn ptr_start(&mut self) -> *mut RawPage {
+    fn ptr_start(&self) -> *mut RawPage {
         self.mem_ptr
     }
 
-    fn ptr_end(&mut self) -> *mut RawPage {
+    fn ptr_end(&self) -> *mut RawPage {
         unsafe { self.ptr_start().add(1) }
     }
 
-    pub fn as_byte_ptr_mut(&mut self) -> *mut u8 {
+    pub fn as_byte_ptr_mut(&self) -> *mut u8 {
         self.ptr_start().cast::<u8>()
     }
 
     /// Returns physical memory address as a number
     pub fn addr(&self) -> Address {
         Address(self.mem_ptr as usize)
+    }
+
+    pub fn ppn(&self) -> PPN {
+        PPN::from_address(self.addr())
     }
 
     /// Returns a pointer to the start of the page cast to FreeListEntry

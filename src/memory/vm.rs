@@ -2,8 +2,10 @@
 //! Uses 3-level page tables (RISC-V Sv39 mode), each 4Kb long. Does not support megapages and gigapages.
 
 // TODO: wrapper types that indicate level of page table/page entry
+// TODO: rust-ify PageTable and PageTableEntry structs so that a relationship between them exists, so that we can free them/etc as we would other, normal data structures
 
 use bit_field::BitField;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use crate::memory::{phys, Address, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
@@ -115,17 +117,23 @@ fn pages_between(from: Address, to: Address) -> usize {
 /// Its methods only make sense at the root table level.
 /// Only this struct is exposed outside of `vm` module
 #[repr(transparent)]
-pub struct RootPageTable(PageTable);
+pub struct RootPageTable {
+    page_table: PageTable,
+    _physical_page: PhantomData<phys::PhysicalPage>,
+}
 impl RootPageTable {
     /// Initializes a page table from a given page by zeroing its contents
     fn from_physical_page(mut phys_page: phys::PhysicalPage) -> RootPageTable {
         phys_page.zero();
-        RootPageTable(PageTable::from_physical_page(phys_page))
+        RootPageTable {
+            page_table: PageTable::from_physical_page(&phys_page),
+            _physical_page: PhantomData,
+        }
     }
 
     #[inline]
     fn ppn(&self) -> PPN {
-        self.0.ppn()
+        self.page_table.ppn()
     }
 
     /// Creates a single map mapping from `virt_addr` to `phys_addr` using `root` page table (allocated with `phys::alloc`).
@@ -138,7 +146,7 @@ impl RootPageTable {
         user_mode_accessible: bool,
     ) -> Result<(), AllocationError> {
         let mut level1_table = self
-            .0
+            .page_table
             .init_subtable_for_vpn_segment(vpn.index2() as usize)?;
         let mut level0_table = level1_table.init_subtable_for_vpn_segment(vpn.index1() as usize)?;
         level0_table.init_leaf_for_vpn_segment(
@@ -176,7 +184,7 @@ impl RootPageTable {
 
     /// Free all page tables as well as memory pages, except for `root` (self)
     pub fn unmap_all(&mut self) {
-        for mut level2_entry in self.0.valid_entries_iter_mut() {
+        for mut level2_entry in self.page_table.valid_entries_iter_mut() {
             let level1_table = &mut level2_entry
                 .pointed_to_page_table()
                 .expect("could not find level 1 page table");
@@ -202,7 +210,9 @@ impl RootPageTable {
     fn virt_page_number_to_phys_page_number(&self, vpn: VPN) -> Option<PPN> {
         // NOTE: this does not support leaf nodes at any level, only at level 0
 
-        let level1_table = self.0.get_subtable_for_vpn_segment(vpn.index2() as usize)?;
+        let level1_table = self
+            .page_table
+            .get_subtable_for_vpn_segment(vpn.index2() as usize)?;
         let level0_table = level1_table.get_subtable_for_vpn_segment(vpn.index1() as usize)?;
         let level0_entry = level0_table.vpn_segment_entry(vpn.index0() as usize);
         if !level0_entry.valid() || !level0_entry.is_leaf() {
@@ -240,20 +250,16 @@ impl PageTable {
         }
     }
 
-    fn from_physical_page(mut page: phys::PhysicalPage) -> PageTable {
+    fn from_physical_page(page: &phys::PhysicalPage) -> PageTable {
         PageTable {
             mem_ptr: page.as_byte_ptr_mut().cast::<RawPageTable>(),
         }
     }
 
-    /// Returns physical memory address
-    fn addr(&self) -> Address {
-        Address(self.mem_ptr as usize)
-    }
-
     /// Returns physical memory page
     fn ppn(&self) -> PPN {
-        PPN::from_address(self.addr())
+        let addr = Address(self.mem_ptr as usize);
+        PPN::from_address(addr)
     }
 
     /// Init `n`th entry as a secondary-level page table (if not initialized already).
@@ -270,16 +276,14 @@ impl PageTable {
                 .expect("vm: cannot initialize subtable inside a valid leaf entry"));
         }
 
-        // Allocate a new page
-        let mut page_res = phys::alloc();
+        // Allocate a new, clear page
+        let page_res = phys::zalloc();
         if let Err(err) = page_res {
             return Err(err);
         }
-        let mut page = page_res.unwrap();
-        // and clean it
-        page.zero();
+        let page = page_res.unwrap();
 
-        entry.set_next_level_page_table_pointer(PPN::from_address(page.addr()));
+        entry.set_next_level_page_table_pointer(page.ppn());
 
         Ok(entry.pointed_to_page_table().unwrap())
     }
@@ -538,7 +542,7 @@ pub fn print_debug_info(root: &RootPageTable) {
     // FIXME: this can cause stack overflow
     println!("\npage table at: {:#x}", root.ppn().to_address());
     println!("- LEVEL 2");
-    for (sub2_idx, sub2_entry) in root.0.iter().enumerate() {
+    for (sub2_idx, sub2_entry) in root.page_table.iter().enumerate() {
         if !sub2_entry.valid() {
             continue;
         }

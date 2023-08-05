@@ -17,6 +17,13 @@ pub fn alloc() -> Result<PhysicalPage, AllocationError> {
     get_allocator().alloc_page()
 }
 
+/// Allocates a single 4096-byte page and zeros its contents
+pub fn zalloc() -> Result<PhysicalPage, AllocationError> {
+    let mut page = alloc()?;
+    page.zero();
+    Ok(page)
+}
+
 /// Frees a page
 pub fn free(page: PhysicalPage) {
     get_allocator().free_page(page);
