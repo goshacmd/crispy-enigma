@@ -11,8 +11,56 @@ use crate::{
     riscv::{mret, s_csr},
 };
 
-global_asm!(include_str!("boot.S"));
-global_asm!(include_str!("mem.S"));
+global_asm!(
+    "
+.section .text.init
+
+.global _entry
+_entry:
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+
+    csrw satp, zero
+
+    csrr t0, mhartid
+
+    // stack per hart
+    la sp, _stack_start
+    lui a0, %hi(_hart_stack_size)
+    add a0, a0, %lo(_hart_stack_size)
+    addi t1, t0, 1
+    mul a0, a0, t1
+    add sp, sp, a0 // final sp = _stack_start + ((1 + hartid) * _hart_stack_size), since sp decreases when pushing
+    add s0, sp, zero // set frame pointer
+
+    call _machine_start
+_spin:
+    j _spin
+"
+);
+
+global_asm!(
+    "
+.section .rodata
+
+.global _TEXT_END
+_TEXT_END: .dword _text_end
+
+.global _STACK_START
+_STACK_START: .dword _stack_start
+
+.global _STACK_END
+_STACK_END: .dword _stack_end
+
+.global _HEAP_START
+_HEAP_START: .dword _heap_start
+
+.global _HEAP_END
+_HEAP_END: .dword _heap_end
+"
+);
 
 #[no_mangle]
 extern "C" fn _machine_start() -> ! {
