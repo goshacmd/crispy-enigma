@@ -145,18 +145,23 @@ impl RootPageTable {
         permissions: Permissions,
         user_mode_accessible: bool,
     ) -> Result<(), AllocationError> {
-        let mut level1_table = self
-            .page_table
-            .init_subtable_for_vpn_segment(vpn.index2() as usize)?;
-        let mut level0_table = level1_table.init_subtable_for_vpn_segment(vpn.index1() as usize)?;
-        level0_table.init_leaf_for_vpn_segment(
+        let mut level1_table = RootPageTable::create_subtable_for_vpn_segment_in_table(
+            &mut self.page_table,
+            vpn.index2() as usize,
+        )?;
+        let mut level0_table = RootPageTable::create_subtable_for_vpn_segment_in_table(
+            &mut level1_table,
+            vpn.index1() as usize,
+        )?;
+        RootPageTable::create_leaf_entry_for_vpn_segment(
+            &mut level0_table,
             vpn.index0() as usize,
             ppn,
             permissions,
             user_mode_accessible,
         );
 
-        return Ok(());
+        Ok(())
     }
 
     /// Creates `N` page mappings from `virt_addr .. virt_addr + N*PAGE_SIZE` to `phys_addr .. phys_addr + N*PAGE_SIZE`
@@ -195,15 +200,13 @@ impl RootPageTable {
                     .expect("could not find level 0 page table");
 
                 for mut level0_entry in level0_table.valid_entries_iter_mut() {
-                    level0_entry.invalidate_and_free_pointed_to_physical_page();
+                    RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level0_entry);
                 }
 
-                level1_entry.invalidate_and_free_pointed_to_physical_page();
+                RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level1_entry);
             }
 
-            level2_entry.invalidate_and_free_pointed_to_physical_page();
-            // the above call already does the invalidation
-            // level2_entry.set_valid(false);
+            RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level2_entry);
         }
     }
 
@@ -229,6 +232,60 @@ impl RootPageTable {
             ppn,
             virt_addr.offset(),
         ))
+    }
+
+    /// Init `n`th entry as a secondary-level page table (if not initialized already).
+    /// Will mark the entry as valid and make it point to a new page containing the new table
+    // TODO: refactor as a method, maybe? running into some issues with borrows when passing top-level page table here
+    fn create_subtable_for_vpn_segment_in_table(
+        table: &mut PageTable,
+        vpn_segment: usize,
+    ) -> Result<PageTable, phys::AllocationError> {
+        let mut entry = table.vpn_segment_entry(vpn_segment);
+
+        if entry.valid() {
+            return Ok(entry
+                .pointed_to_page_table()
+                .expect("vm: cannot initialize subtable inside a valid leaf entry"));
+        }
+
+        // Allocate a new, clear page
+        let page_res = phys::zalloc();
+        if let Err(err) = page_res {
+            return Err(err);
+        }
+        let page = page_res.unwrap();
+
+        entry.set_next_level_page_table_pointer(page.ppn());
+
+        Ok(entry.pointed_to_page_table().unwrap())
+    }
+
+    /// Free the physical page that this entry points to
+    fn invalidate_and_free_pointed_to_physical_page(entry: &mut PageTableEntry) {
+        // TODO: freeing pages containing page tables vs pages containing data should probably go through different flows, or otherwise reflect ownership better
+        phys::free(
+            entry
+                .pointed_to_physical_page()
+                .expect("cannot free pointed physical page of an invalid page table entry"),
+        );
+        entry.set_valid(false);
+    }
+
+    /// Init `n`th entry as an entry pointing to a data page (leaf entry).
+    /// Does not allocate the data page, instead it expects to receive the allocated page reference (PPN) as an argument
+    fn create_leaf_entry_for_vpn_segment(
+        table: &mut PageTable,
+        vpn_segment: usize,
+        ppn: PPN,
+        permissions: Permissions,
+        user_mode_accessible: bool,
+    ) -> PageTableEntry {
+        let mut entry = table.vpn_segment_entry(vpn_segment);
+
+        entry.set_data_page_pointer(ppn, permissions, user_mode_accessible);
+
+        entry
     }
 }
 
@@ -262,52 +319,10 @@ impl PageTable {
         PPN::from_address(addr)
     }
 
-    /// Init `n`th entry as a secondary-level page table (if not initialized already).
-    /// Will mark the entry as valid and make it point to a new page containing the new table
-    fn init_subtable_for_vpn_segment(
-        &mut self,
-        vpn_segment: usize,
-    ) -> Result<PageTable, phys::AllocationError> {
-        let mut entry = self.vpn_segment_entry(vpn_segment);
-
-        if entry.valid() {
-            return Ok(entry
-                .pointed_to_page_table()
-                .expect("vm: cannot initialize subtable inside a valid leaf entry"));
-        }
-
-        // Allocate a new, clear page
-        let page_res = phys::zalloc();
-        if let Err(err) = page_res {
-            return Err(err);
-        }
-        let page = page_res.unwrap();
-
-        entry.set_next_level_page_table_pointer(page.ppn());
-
-        Ok(entry.pointed_to_page_table().unwrap())
-    }
-
-    /// Init `n`th entry as an entry pointing to a data page (leaf entry).
-    /// Does not allocate the data page, instead it expects to receive the allocated page reference (PPN) as an argument
-    fn init_leaf_for_vpn_segment(
-        &mut self,
-        vpn_segment: usize,
-        ppn: PPN,
-        permissions: Permissions,
-        user_mode_accessible: bool,
-    ) -> PageTableEntry {
-        let mut entry = self.vpn_segment_entry(vpn_segment);
-
-        entry.set_data_page_pointer(ppn, permissions, user_mode_accessible);
-
-        entry
-    }
-
     /// Returns a lower-level page table for the VPN segment, but only if the entry is marked as valid and is non-leaf
     fn get_subtable_for_vpn_segment(&self, vpn_segment: usize) -> Option<PageTable> {
         let entry = self.vpn_segment_entry(vpn_segment);
-        return entry.pointed_to_page_table();
+        entry.pointed_to_page_table()
     }
 
     /// Get an entry by its index (VPN segment)
@@ -506,15 +521,6 @@ impl PageTableEntry {
     #[inline]
     fn set_ppn(&mut self, ppn: PPN) {
         self.bits().set_bits(10..54, ppn.value());
-    }
-
-    /// Free the physical page that this entry points to
-    fn invalidate_and_free_pointed_to_physical_page(&mut self) {
-        phys::free(
-            self.pointed_to_physical_page()
-                .expect("cannot free pointed physical page of an invalid page table entry"),
-        );
-        self.set_valid(false);
     }
 
     /// Get the physical page that this table entry points to.
