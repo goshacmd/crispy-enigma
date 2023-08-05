@@ -43,6 +43,7 @@ pub fn interrupts_enabled() -> bool {
 
 /// Run the passed closure by pausing interrupts before execution and unpausing after.
 /// Calls to `without_interrupts` are ok to nest. See comment for `pause_interrupts`
+// TODO: non-callback based idea: https://github.com/RWTH-OS/eduOS-rs/blob/master/src/scheduler/mod.rs
 pub fn without_interrupts<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,

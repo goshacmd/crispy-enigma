@@ -221,8 +221,8 @@ impl PhysicalPage {
         self.mem_ptr
     }
 
-    fn ptr_end(&self) -> *mut RawPage {
-        unsafe { self.ptr_start().add(1) }
+    fn ptr_end(&self) -> *mut u8 {
+        unsafe { self.ptr_start().add(1).cast::<u8>().sub(1) }
     }
 
     pub fn as_byte_ptr_mut(&self) -> *mut u8 {
@@ -232,6 +232,10 @@ impl PhysicalPage {
     /// Returns physical memory address as a number
     pub fn addr(&self) -> Address {
         Address(self.mem_ptr as usize)
+    }
+
+    pub fn end_addr(&self) -> Address {
+        Address(self.ptr_end() as usize)
     }
 
     pub fn ppn(&self) -> PPN {

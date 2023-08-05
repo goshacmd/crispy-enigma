@@ -33,7 +33,7 @@ pub fn init() {
         "vm: page table entry size is not what was expected"
     );
 
-    let page = phys::alloc().expect("vm: failed to allocate a page for kernel");
+    let page = phys::zalloc().expect("vm: failed to allocate a page for kernel");
     unsafe {
         KERNEL_ROOT_PAGE_TABLE.write(RootPageTable::from_physical_page(page));
     }
@@ -123,7 +123,7 @@ pub struct RootPageTable {
 }
 impl RootPageTable {
     /// Initializes a page table from a given page by zeroing its contents
-    fn from_physical_page(mut phys_page: phys::PhysicalPage) -> RootPageTable {
+    pub fn from_physical_page(mut phys_page: phys::PhysicalPage) -> RootPageTable {
         phys_page.zero();
         RootPageTable {
             page_table: PageTable::from_physical_page(&phys_page),
