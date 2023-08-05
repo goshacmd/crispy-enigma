@@ -81,6 +81,7 @@ impl LowerHex for Address {
 /// Physical page number
 ///
 /// PPN value is `address << 12` (aka / 4096). A separate struct is used to give meaning and distinguish from Address, etc
+#[derive(Copy, Clone, Debug)]
 pub struct PPN(usize);
 impl PPN {
     pub fn from_value(value: u64) -> PPN {
@@ -154,21 +155,35 @@ impl PhysicalAddress {
     pub fn ppn(&self) -> PPN {
         PPN(self.bits().get_bits(12..56) as usize)
     }
+}
 
-    // #[inline]
-    // fn ppn0(&self) -> u64 {
-    //     self.bits().get_bits(12..21)
-    // }
+/// Virtual page number
+#[derive(Copy, Clone, Debug)]
+pub struct VPN(usize);
+impl VPN {
+    pub fn from_value(virt_page_number: usize) -> VPN {
+        VPN(virt_page_number)
+    }
 
-    // #[inline]
-    // fn ppn1(&self) -> u64 {
-    //     self.bits().get_bits(21..30)
-    // }
+    #[inline]
+    fn bits(&self) -> u64 {
+        self.0 as u64
+    }
 
-    // #[inline]
-    // fn ppn2(&self) -> u64 {
-    //     self.bits().get_bits(30..56)
-    // }
+    #[inline]
+    pub fn index0(&self) -> u64 {
+        self.bits().get_bits(0..9)
+    }
+
+    #[inline]
+    pub fn index1(&self) -> u64 {
+        self.bits().get_bits(9..18)
+    }
+
+    #[inline]
+    pub fn index2(&self) -> u64 {
+        self.bits().get_bits(18..27)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -207,17 +222,7 @@ impl VirtualAddress {
     }
 
     #[inline]
-    pub fn vpn0(&self) -> u64 {
-        self.bits().get_bits(12..21)
-    }
-
-    #[inline]
-    pub fn vpn1(&self) -> u64 {
-        self.bits().get_bits(21..30)
-    }
-
-    #[inline]
-    pub fn vpn2(&self) -> u64 {
-        self.bits().get_bits(30..39)
+    pub fn vpn(&self) -> VPN {
+        VPN::from_value(self.bits().get_bits(12..39) as usize)
     }
 }

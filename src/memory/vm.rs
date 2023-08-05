@@ -6,7 +6,7 @@
 use bit_field::BitField;
 use core::mem::MaybeUninit;
 
-use crate::memory::{phys, Address, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN};
+use crate::memory::{phys, Address, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
 use crate::platform::QemuVirtMachine;
 use crate::riscv::{s_csr, sfence_vma_all};
 
@@ -144,11 +144,11 @@ impl RootPageTable {
 
         let mut level1_table = self
             .0
-            .init_subtable_for_vpn_segment(virt_addr.vpn2() as usize)?;
+            .init_subtable_for_vpn_segment(virt_addr.vpn().index2() as usize)?;
         let mut level0_table =
-            level1_table.init_subtable_for_vpn_segment(virt_addr.vpn1() as usize)?;
+            level1_table.init_subtable_for_vpn_segment(virt_addr.vpn().index1() as usize)?;
         level0_table.init_leaf_for_vpn_segment(
-            virt_addr.vpn0() as usize,
+            virt_addr.vpn().index0() as usize,
             phys_addr.ppn(),
             permissions,
             user_mode_accessible,
@@ -205,21 +205,24 @@ impl RootPageTable {
         }
     }
 
-    /// Resolves virtual address to physical address
-    pub fn virt_to_phys_addr(&self, virt_addr: VirtualAddress) -> Option<PhysicalAddress> {
+    fn virt_page_number_to_phys_page_number(&self, vpn: VPN) -> Option<PPN> {
         // NOTE: this does not support leaf nodes at any level, only at level 0
 
-        let level1_table = self
-            .0
-            .get_subtable_for_vpn_segment(virt_addr.vpn2() as usize)?;
-        let level0_table = level1_table.get_subtable_for_vpn_segment(virt_addr.vpn1() as usize)?;
-        let level0_entry = level0_table.vpn_segment_entry(virt_addr.vpn0() as usize);
+        let level1_table = self.0.get_subtable_for_vpn_segment(vpn.index2() as usize)?;
+        let level0_table = level1_table.get_subtable_for_vpn_segment(vpn.index1() as usize)?;
+        let level0_entry = level0_table.vpn_segment_entry(vpn.index0() as usize);
         if !level0_entry.valid() || !level0_entry.is_leaf() {
             return None;
         }
 
+        Some(level0_entry.ppn())
+    }
+
+    /// Resolves virtual address to physical address
+    pub fn virt_to_phys_addr(&self, virt_addr: VirtualAddress) -> Option<PhysicalAddress> {
+        let ppn = self.virt_page_number_to_phys_page_number(virt_addr.vpn())?;
         Some(PhysicalAddress::from_ppn_and_offset(
-            level0_entry.ppn(),
+            ppn,
             virt_addr.offset(),
         ))
     }
