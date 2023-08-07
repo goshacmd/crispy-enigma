@@ -92,9 +92,30 @@ pub fn interrupts_off() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
 }
 
+// clock interrupt is raised in machine mode as supervisor software interrupt
+fn handle_clock_interrupt() {
+    if get_hartid() == 0 {
+        clock_interrupt();
+    }
+
+    // acknowledge software interrupt by clearning SSIE bit in sip,
+    s_csr::set_sip(s_csr::sip().set_supervisor_soft(false));
+}
+
+fn handle_device_interrupt() {
+    if let Some(interrupt) = plic::next() {
+        match interrupt {
+            QemuVirtMachine::PLIC_UART_ID => get_uart().handle_interrupt(),
+            _ => println!("unknown PLIC interrupt: id {}", interrupt),
+        }
+
+        plic::complete(interrupt);
+    }
+}
+
 /// Gets called via assembly code
 #[no_mangle]
-extern "C" fn s_trap_handler() {
+extern "C" fn s_kernel_trap_handler() {
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
@@ -103,25 +124,9 @@ extern "C" fn s_trap_handler() {
 
     match scause.trap() {
         STrap::Interrupt(int) => match int {
-            // means it's machine-level-forwarded timer interrupt
-            s_csr::Interrupt::SupervisorSoft => {
-                if get_hartid() == 0 {
-                    clock_interrupt();
-                }
-
-                // acknowledge software interrupt by clearning SSIE bit in sip
-                s_csr::set_sip(s_csr::sip().set_supervisor_soft(false));
-            }
-            s_csr::Interrupt::SupervisorExternal => {
-                if let Some(interrupt) = plic::next() {
-                    match interrupt {
-                        QemuVirtMachine::PLIC_UART_ID => get_uart().handle_interrupt(),
-                        _ => println!("unknown PLIC interrupt: id {}", interrupt),
-                    }
-
-                    plic::complete(interrupt);
-                }
-            }
+            // software interrupt means it's machine-level-forwarded timer interrupt
+            s_csr::Interrupt::SupervisorSoft => handle_clock_interrupt(),
+            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other interrupt: {:?}", int),
         },
         STrap::Exception(exc) => {
@@ -139,96 +144,113 @@ fn clock_interrupt() {
 
 #[inline]
 fn addr_of_asm_interrupt_handler() -> u64 {
-    _supervisor_interrupt_handler as *const u64 as u64
+    _supervisor_kernel_interrupt_handler as *const u64 as u64
 }
 
 // TODO: save floating point registers, too?
 
+macro_rules! save_registers_on_stack {
+    () => {
+        r#"
+            # make room on stack for registers
+            addi sp, sp, -256
+
+            # save the registers
+            sd ra, 0(sp)
+            sd sp, 8(sp)
+            sd gp, 16(gp)
+            sd tp, 24(sp)
+            sd t0, 32(sp)
+            sd t1, 40(sp)
+            sd t2, 48(sp)
+            sd s0, 56(sp)
+            sd s1, 64(sp)
+            sd a0, 72(sp)
+            sd a1, 80(sp)
+            sd a2, 88(sp)
+            sd a3, 96(sp)
+            sd a4, 104(sp)
+            sd a5, 112(sp)
+            sd a6, 120(sp)
+            sd a7, 128(sp)
+            sd s2, 136(sp)
+            sd s3, 144(sp)
+            sd s4, 152(sp)
+            sd s5, 160(sp)
+            sd s6, 168(sp)
+            sd s7, 176(sp)
+            sd s8, 184(sp)
+            sd s9, 192(sp)
+            sd s10, 200(sp)
+            sd s11, 208(sp)
+            sd t3, 216(sp)
+            sd t4, 224(sp)
+            sd t5, 232(sp)
+            sd t6, 240(sp)
+        "#
+    };
+}
+
+macro_rules! restore_registers_from_stack {
+    () => {
+        r#"
+            # restore registers
+            ld ra, 0(sp)
+            ld sp, 8(sp)
+            ld gp, 16(gp)
+            # skip restoring tp since it contains hartid
+            ld t0, 32(sp)
+            ld t1, 40(sp)
+            ld t2, 48(sp)
+            ld s0, 56(sp)
+            ld s1, 64(sp)
+            ld a0, 72(sp)
+            ld a1, 80(sp)
+            ld a2, 88(sp)
+            ld a3, 96(sp)
+            ld a4, 104(sp)
+            ld a5, 112(sp)
+            ld a6, 120(sp)
+            ld a7, 128(sp)
+            ld s2, 136(sp)
+            ld s3, 144(sp)
+            ld s4, 152(sp)
+            ld s5, 160(sp)
+            ld s6, 168(sp)
+            ld s7, 176(sp)
+            ld s8, 184(sp)
+            ld s9, 192(sp)
+            ld s10, 200(sp)
+            ld s11, 208(sp)
+            ld t3, 216(sp)
+            ld t4, 224(sp)
+            ld t5, 232(sp)
+            ld t6, 240(sp)
+        
+            addi sp, sp, 256
+        "#
+    };
+}
+
 // Timer interrupts will come here via machine-mode handler, everything else will come here directly.
-// Push all registers onto hart's kernel stack, call Rust handler, then restore registers and sret
+// Push all registers onto hart's kernel stack, call Rust handler, then restore registers and sret.
+// It's important that this is 4-aligned as RISC-V uses the least two bits to encode other trap handler information
 global_asm!(
     "
-.global _supervisor_interrupt_handler
+.global _supervisor_kernel_interrupt_handler
 .align 4
-_supervisor_interrupt_handler:
-    # make room on stack for registers
-    addi sp, sp, -256
-
-    # save the registers
-    sd ra, 0(sp)
-    sd sp, 8(sp)
-    sd gp, 16(gp)
-    sd tp, 24(sp)
-    sd t0, 32(sp)
-    sd t1, 40(sp)
-    sd t2, 48(sp)
-    sd s0, 56(sp)
-    sd s1, 64(sp)
-    sd a0, 72(sp)
-    sd a1, 80(sp)
-    sd a2, 88(sp)
-    sd a3, 96(sp)
-    sd a4, 104(sp)
-    sd a5, 112(sp)
-    sd a6, 120(sp)
-    sd a7, 128(sp)
-    sd s2, 136(sp)
-    sd s3, 144(sp)
-    sd s4, 152(sp)
-    sd s5, 160(sp)
-    sd s6, 168(sp)
-    sd s7, 176(sp)
-    sd s8, 184(sp)
-    sd s9, 192(sp)
-    sd s10, 200(sp)
-    sd s11, 208(sp)
-    sd t3, 216(sp)
-    sd t4, 224(sp)
-    sd t5, 232(sp)
-    sd t6, 240(sp)
-
+_supervisor_kernel_interrupt_handler:",
+    save_registers_on_stack!(),
+    "
     # call Rust handler
-    call s_trap_handler
-
-    # restore registers
-    ld ra, 0(sp)
-    ld sp, 8(sp)
-    ld gp, 16(gp)
-    # skip restoring tp since it contains hartid
-    ld t0, 32(sp)
-    ld t1, 40(sp)
-    ld t2, 48(sp)
-    ld s0, 56(sp)
-    ld s1, 64(sp)
-    ld a0, 72(sp)
-    ld a1, 80(sp)
-    ld a2, 88(sp)
-    ld a3, 96(sp)
-    ld a4, 104(sp)
-    ld a5, 112(sp)
-    ld a6, 120(sp)
-    ld a7, 128(sp)
-    ld s2, 136(sp)
-    ld s3, 144(sp)
-    ld s4, 152(sp)
-    ld s5, 160(sp)
-    ld s6, 168(sp)
-    ld s7, 176(sp)
-    ld s8, 184(sp)
-    ld s9, 192(sp)
-    ld s10, 200(sp)
-    ld s11, 208(sp)
-    ld t3, 216(sp)
-    ld t4, 224(sp)
-    ld t5, 232(sp)
-    ld t6, 240(sp)
-
-    addi sp, sp, 256
-
+    call s_kernel_trap_handler
+    ",
+    restore_registers_from_stack!(),
+    "
     # return
     sret
 "
 );
 extern "C" {
-    fn _supervisor_interrupt_handler() -> ();
+    fn _supervisor_kernel_interrupt_handler() -> ();
 }
