@@ -24,8 +24,6 @@ const LSR: usize = 5; // line status register
 const LSR_RETRIEVE_DATA_READY_BIT: usize = 0;
 const LSR_TRANSMIT_HOLDING_EMPTY_BIT: usize = 5;
 
-// FIXME: this breaks if attempting to print too much at once
-
 pub struct Uart {
     base_address: PhysicalAddress,
 }
@@ -120,8 +118,4 @@ impl Uart {
     // TODO: read input
 
     // TODO: buffering / queue based read&write for non-kernel use
-}
-
-pub trait UartReceiver {
-    fn receive_uart_char(&mut self, ch: char);
 }

@@ -3,7 +3,7 @@
 // TODO: input
 
 use crate::spinlock::Spinlock;
-use crate::uart::{Uart, UartReceiver};
+use crate::uart::Uart;
 use core::fmt::Write;
 use core::mem::MaybeUninit;
 
@@ -29,13 +29,8 @@ impl Console {
     fn puts_sync(&self, s: &str) {
         self.uart.puts_sync(s);
     }
-}
-const BACKSPACE_IN: char = 127 as char;
-const BACKSPACE_OUT: char = 8 as char;
-const NEWLINE_1: char = 10 as char;
-const NEWLINE_2: char = 13 as char;
-impl UartReceiver for Console {
-    fn receive_uart_char(&mut self, ch: char) {
+
+    pub fn receive_uart_char(&mut self, ch: char) {
         // FIXME: do something other than echo
         match ch {
             BACKSPACE_IN | BACKSPACE_OUT => print!("{} {}", BACKSPACE_OUT, BACKSPACE_OUT),
@@ -45,6 +40,11 @@ impl UartReceiver for Console {
         }
     }
 }
+const BACKSPACE_IN: char = 127 as char;
+const BACKSPACE_OUT: char = 8 as char;
+const NEWLINE_1: char = 10 as char;
+const NEWLINE_2: char = 13 as char;
+
 impl Write for Console {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
         self.puts_sync(s);
