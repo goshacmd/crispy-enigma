@@ -11,10 +11,33 @@ use crate::plic;
 use crate::trap;
 use crate::uart::Uart;
 
-// TODOs:
+// longer-run TODOs:
+// - testing
+
+// shorter term TODOs:
 // - heap memory allocator for kernel's own needs
 // - grow kernel's stack if needed?
-// - testing
+// - guard pages to detect kernel's own stack overflow
+
+// immediate TODOs:
+// - macros for parts of context-switch related code, maybe? see https://github.com/RWTH-OS/eduOS-rs/blob/master/src/arch/x86_64/kernel/switch.rs#L65
+//   this could make context & even mode switch code easier to grasp and maintain
+//
+// - use PhysicalAddress type for platform/devices (& efficiently resolve this to physical addresses, based on
+//   e.g. whether kernel vm table has been activated, without needing to walk the actual kernel table)
+//
+// - map devices into higher memory addresses, so that everything up to 0x8000_0000 can be used by user space in a way that allows each
+//   virtual address space to have full kernel part of the space from 0x8000_0000 on, thereby eliminating the need for trampoline-style tricks
+//
+//   potentially, kernel itself might need to be not identity-mapped but mapped to higher addresses too, if we want to allow more than roughly 2Gb of user space memory
+//   (probably not a relevant consideration right now)
+//
+//   see also https://github.com/seL4/seL4/blob/master/include/arch/riscv/arch/64/mode/hardware.h
+//
+// - each process's page table can have an entry that points to kernel page tables, which would eliminate the need to duplicate all kernel _entries_ in each process's tables
+// - alt: large/huge pages
+// - (based on the above) vm/page dealloc code structured so that when user process page table is destroyed, kernel page tables are never actually removed from memory
+//   ^ and especially not actual kernel pages
 
 /// Current hart ID. machine mode starter puts hartid into tp register, which this helper reads
 #[inline]
