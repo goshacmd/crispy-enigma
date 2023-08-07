@@ -8,8 +8,8 @@ use bit_field::BitField;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-use crate::memory::{phys, Address, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
-use crate::platform::QemuVirtMachine;
+use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
+use crate::platform::QemuVirtMachine::{self, map_mmio_addr, map_physical_addr};
 use crate::riscv::{s_csr, sfence_vma_all};
 
 #[derive(Copy, Clone, Debug)]
@@ -39,12 +39,13 @@ pub fn init() {
     }
 
     let kern_table = get_kernel_page_table();
-    // Make a (mostly) direct-map page table for the kernel
+    // TODO: move set up of these mappings to `platform`, maybe?
+    // Map memory-mapped IO devices to the very high virtual addresses
     // - UART registers (read & write)
     kern_table
         .map_many_pages(
-            VPN::from_address(QemuVirtMachine::UART0),
-            PPN::from_address(QemuVirtMachine::UART0),
+            map_mmio_addr(QemuVirtMachine::UART0).vpn(),
+            QemuVirtMachine::UART0.ppn(),
             1,
             Permissions::ReadWrite,
             false,
@@ -54,19 +55,20 @@ pub fn init() {
     // - PLIC registers (read & write)
     kern_table
         .map_many_pages(
-            VPN::from_address(QemuVirtMachine::PLIC),
-            PPN::from_address(QemuVirtMachine::PLIC),
+            map_mmio_addr(QemuVirtMachine::PLIC).vpn(),
+            QemuVirtMachine::PLIC.ppn(),
             1024,
             Permissions::ReadWrite,
             false,
         )
         .expect("vm: could not map PLIC region for the kernel");
 
+    // Direct-map kernel code, data, and actual physical memory
     // - kernel text & executable (read & exec)
     kern_table
         .map_many_pages(
-            VPN::from_address(QemuVirtMachine::KERNEL_START),
-            PPN::from_address(QemuVirtMachine::KERNEL_START),
+            map_physical_addr(QemuVirtMachine::KERNEL_START).vpn(),
+            QemuVirtMachine::KERNEL_START.ppn(),
             pages_between(QemuVirtMachine::KERNEL_START, QemuVirtMachine::TEXT_END()),
             Permissions::ReadExecute,
             false,
@@ -76,8 +78,8 @@ pub fn init() {
     // - the rest of the physical memory that we'll be using (read & write)
     kern_table
         .map_many_pages(
-            VPN::from_address(QemuVirtMachine::TEXT_END()),
-            PPN::from_address(QemuVirtMachine::TEXT_END()),
+            map_physical_addr(QemuVirtMachine::TEXT_END()).vpn(),
+            QemuVirtMachine::TEXT_END().ppn(),
             pages_between(QemuVirtMachine::TEXT_END(), QemuVirtMachine::HEAP_END()),
             Permissions::ReadWrite,
             false,
@@ -99,13 +101,21 @@ pub fn init_hart() {
     sfence_vma_all();
 }
 
+pub fn has_mapped_kernel() -> bool {
+    // FIXME: might be a bit fragile?
+    // whether satp has been activated or not is ultimately hart state, so it can't just be `static`
+    // if this starts to affect performance, the alternative is to always add the offset, and only start using any IO devices (like the console)
+    // only after paging has been enabled (probably less optimal, though)
+    s_csr::satp().mode() != s_csr::SatpMode::Bare
+}
+
 static mut KERNEL_ROOT_PAGE_TABLE: MaybeUninit<RootPageTable> = MaybeUninit::uninit();
 #[inline]
 pub fn get_kernel_page_table() -> &'static mut RootPageTable {
     unsafe { KERNEL_ROOT_PAGE_TABLE.assume_init_mut() }
 }
 
-fn pages_between(from: Address, to: Address) -> usize {
+fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
     if !from.is_aligned(PAGE_SIZE) || !to.is_aligned(PAGE_SIZE) {
         panic!("vm: cannot compute page size difference between unaligned addresses");
     }
@@ -315,8 +325,8 @@ impl PageTable {
 
     /// Returns physical memory page
     fn ppn(&self) -> PPN {
-        let addr = Address(self.mem_ptr as usize);
-        PPN::from_address(addr)
+        let addr = PhysicalAddress::new(self.mem_ptr as usize);
+        addr.ppn()
     }
 
     /// Returns a lower-level page table for the VPN segment, but only if the entry is marked as valid and is non-leaf

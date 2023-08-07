@@ -1,7 +1,7 @@
 //! Physical memory allocator
 
 use super::PAGE_SIZE;
-use super::{Address, PPN};
+use super::{PhysicalAddress, PPN};
 use crate::spinlock::Spinlock;
 use core::ptr;
 
@@ -13,8 +13,8 @@ pub enum AllocationError {
 /// Allocates 4K pages in the provided heap range, used by the kernel to service virtual memory and its other needs
 pub struct PhysicalPageAllocator {
     /// Range of physical memory that this allocator can exercise control over and give pages from
-    pub base_addr: Address,
-    pub end_addr: Address,
+    pub base_addr: PhysicalAddress,
+    pub end_addr: PhysicalAddress,
     /// Track which pages are free, using a linked list.
     ///
     /// Heap memory is divided into equally-sized pages. The allocator keeps track of free pages by
@@ -29,24 +29,28 @@ impl PhysicalPageAllocator {
     /// Initializes an empty allocator. You should call `init` before actually using it
     pub const fn empty() -> Self {
         PhysicalPageAllocator {
-            base_addr: Address(0),
-            end_addr: Address(0),
+            base_addr: PhysicalAddress::new(0),
+            end_addr: PhysicalAddress::new(0),
             freelist: Spinlock::new(FreeList::new()),
         }
     }
 
     /// Initializes PhysicalPageAllocator and adds all pages from mem start to mem end to the free list so that they can be allocated.
     /// Returns Err(msg) if the base or end address are not properly aligned
-    pub fn init(&mut self, heap_start: Address, heap_end: Address) -> Result<(), &str> {
+    pub fn init(
+        &mut self,
+        heap_start: PhysicalAddress,
+        heap_end: PhysicalAddress,
+    ) -> Result<(), &str> {
         assert!(
             core::mem::size_of::<RawPage>() == PAGE_SIZE,
             "page size is not what it was expected"
         );
 
-        if !heap_start.is_aligned(PAGE_SIZE) {
+        if !heap_start.is_page_aligned() {
             return Err("base addr is not aligned");
         }
-        if !heap_end.is_aligned(PAGE_SIZE) {
+        if !heap_end.is_page_aligned() {
             return Err("end addr is not aligned");
         }
 
@@ -229,17 +233,17 @@ impl PhysicalPage {
         self.ptr_start().cast::<u8>()
     }
 
-    /// Returns physical memory address as a number
-    pub fn addr(&self) -> Address {
-        Address(self.mem_ptr as usize)
+    /// Returns physical memory address of the start of the physical page
+    pub fn addr(&self) -> PhysicalAddress {
+        PhysicalAddress::new(self.mem_ptr as usize)
     }
 
-    pub fn end_addr(&self) -> Address {
-        Address(self.ptr_end() as usize)
+    pub fn end_addr(&self) -> PhysicalAddress {
+        PhysicalAddress::new(self.ptr_end() as usize)
     }
 
     pub fn ppn(&self) -> PPN {
-        PPN::from_address(self.addr())
+        self.addr().ppn()
     }
 
     /// Returns a pointer to the start of the page cast to FreeListEntry

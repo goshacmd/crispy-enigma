@@ -1,11 +1,10 @@
 //! Machine-mode entry point
 
 use core::arch::{asm, global_asm};
-use core::include_str;
 
 use crate::{
     kernel,
-    memory::Address,
+    memory::PhysicalAddress,
     platform::QemuVirtMachine,
     riscv::m_csr::{self, TrapMode, Tvec},
     riscv::{mret, s_csr},
@@ -183,10 +182,10 @@ extern "C" {
 const CLINT_MTIMECMP_OFFSET: usize = 0x4000;
 
 #[inline]
-fn clint_mtimecmp_register_addr(hartid: u64) -> Address {
+fn clint_mtimecmp_register_addr(hartid: u64) -> PhysicalAddress {
     QemuVirtMachine::CLINT
-        .offset(CLINT_MTIMECMP_OFFSET)
-        .offset(8 * (hartid as usize))
+        .offset_by(CLINT_MTIMECMP_OFFSET)
+        .offset_by(8 * (hartid as usize))
 }
 
 #[inline]
@@ -203,7 +202,7 @@ const CLINT_MTIME_OFFSET: usize = 0xBFF8; // can read cycles from boot here
 fn clint_read_cycles_since_boot() -> u64 {
     unsafe {
         QemuVirtMachine::CLINT
-            .offset(CLINT_MTIME_OFFSET)
+            .offset_by(CLINT_MTIME_OFFSET)
             .as_u64_ptr_mut()
             .read_volatile()
     }

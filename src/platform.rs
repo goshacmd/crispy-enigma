@@ -2,34 +2,69 @@
 
 /// QEMU virtual machine is the only one supported
 pub mod QemuVirtMachine {
-    use crate::memory::Address;
+    use crate::memory::{vm, PhysicalAddress, VirtualAddress};
 
     pub const HARTS: usize = 4;
+    pub const RAM_SIZE: usize = 256 * 1024 * 1024; // 256mb
 
-    // memory layout
-    pub const BOOT_ROM: Address = Address(0x0000_1000);
-    pub const CLINT: Address = Address(0x0200_0000);
-    pub const PLIC: Address = Address(0x0c00_0000);
     pub const PLIC_UART_ID: u32 = 10;
-    pub const UART0: Address = Address(0x1000_0000);
-    pub const RAM_SIZE: Address = Address(256 * 1024 * 1024); // 256mb
-    pub const KERNEL_START: Address = Address(0x8000_0000); // TODO: use _memory_start from linker script
-                                                            // followed by unused RAM
 
-    pub fn TEXT_END() -> Address {
-        Address(unsafe { _TEXT_END as usize })
+    // physical memory layout
+    pub const BOOT_ROM: PhysicalAddress = PhysicalAddress::new(0x0000_1000);
+    pub const CLINT: PhysicalAddress = PhysicalAddress::new(0x0200_0000);
+    pub const PLIC: PhysicalAddress = PhysicalAddress::new(0x0c00_0000);
+    pub const UART0: PhysicalAddress = PhysicalAddress::new(0x1000_0000);
+    pub const KERNEL_START: PhysicalAddress = PhysicalAddress::new(0x8000_0000); // TODO: use _memory_start from linker script
+                                                                                 // followed by unused RAM
+
+    // memory-mapped IO addresses are ofset to be at the very high virtual addresses
+    const MAX_VIRT_ADDR: usize = 0x40_0000_0000; // 2^38; actually 2^39 (0x80_0000_0000) but that wasn't quite working
+    const MMIO_VIRT_OFFSET: usize = MAX_VIRT_ADDR - KERNEL_START._as_usize();
+    // the rest of physical memory (kernel code, data, stack, as well as the heap portion) are mapped 1:1
+
+    #[inline]
+    /// Transform a physical memory-mapped IO device address into the virtual one.
+    /// This is necessary because the kernel remaps MMIO to higher addresses.
+    /// This takes into account whether mapping is currently enabled.
+    /// Just adding the offset is more efficient than walking kernel page table
+    pub fn resolve_mmio_addr(phys_addr: PhysicalAddress) -> VirtualAddress {
+        // TODO: use offset
+        let offset = if vm::has_mapped_kernel() {
+            MMIO_VIRT_OFFSET
+        } else {
+            0
+        };
+        VirtualAddress::new(phys_addr._as_usize() + offset)
     }
 
-    pub fn STACK_START() -> Address {
-        Address(unsafe { _STACK_START as usize })
+    #[inline]
+    /// Used to create VM memory mapping: Transform a physical memory-mapped IO device address into the virtual one.
+    /// This is necessary because the kernel remaps MMIO to higher addresses.
+    pub fn map_mmio_addr(phys_addr: PhysicalAddress) -> VirtualAddress {
+        VirtualAddress::new(phys_addr._as_usize() + MMIO_VIRT_OFFSET)
     }
 
-    pub fn HEAP_START() -> Address {
-        Address(unsafe { _HEAP_START as usize })
+    #[inline]
+    /// Used to create VM memory mapping.
+    /// Non-MMIO addresses are currently identity-mapped, but it does not hurt to have this for more flexibility in the future
+    pub fn map_physical_addr(phys_addr: PhysicalAddress) -> VirtualAddress {
+        VirtualAddress::new(phys_addr._as_usize())
     }
 
-    pub fn HEAP_END() -> Address {
-        Address(unsafe { _HEAP_END as usize })
+    pub fn TEXT_END() -> PhysicalAddress {
+        PhysicalAddress::new(unsafe { _TEXT_END as usize })
+    }
+
+    pub fn STACK_START() -> PhysicalAddress {
+        PhysicalAddress::new(unsafe { _STACK_START as usize })
+    }
+
+    pub fn HEAP_START() -> PhysicalAddress {
+        PhysicalAddress::new(unsafe { _HEAP_START as usize })
+    }
+
+    pub fn HEAP_END() -> PhysicalAddress {
+        PhysicalAddress::new(unsafe { _HEAP_END as usize })
     }
 
     extern "C" {

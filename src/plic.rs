@@ -5,8 +5,8 @@
 use bit_field::BitField;
 
 use crate::kernel::get_hartid;
-use crate::memory::Address;
-use crate::platform::QemuVirtMachine::{PLIC, PLIC_UART_ID};
+use crate::memory::PhysicalAddress;
+use crate::platform::QemuVirtMachine::{resolve_mmio_addr, PLIC, PLIC_UART_ID};
 
 const PRIORITY_REG: usize = 0x0; // set priority of particular interrupt source
 const PENDING_REG: usize = 0x1000; // has list of interrupts that have been triggered
@@ -76,26 +76,30 @@ pub fn complete(claim_id: DeviceId) {
 
 fn enable_reg_for_hart(hartid: u8, mode: Mode) -> Reg {
     let context_num = get_context_num_for_hart_and_mode(hartid, mode);
-    let addr = PLIC.offset(ENABLE_REG).offset(0x80 * context_num as usize);
+    let addr = PLIC
+        .offset_by(ENABLE_REG)
+        .offset_by(0x80 * context_num as usize);
     reg_ptr(addr)
 }
 
 fn priority_reg_for_device(id: DeviceId) -> Reg {
-    let addr = PLIC.offset(4 * id as usize);
+    let addr = PLIC.offset_by(4 * id as usize);
     reg_ptr(addr)
 }
 
 fn hart_threshold_reg(hartid: u8, mode: Mode) -> Reg {
     let context_num = get_context_num_for_hart_and_mode(hartid, mode);
     let addr = PLIC
-        .offset(THRESHOLD_REG)
-        .offset(0x1000 * context_num as usize);
+        .offset_by(THRESHOLD_REG)
+        .offset_by(0x1000 * context_num as usize);
     reg_ptr(addr)
 }
 
 fn hart_claim_complete_reg(hartid: u8, mode: Mode) -> Reg {
     let context_num = get_context_num_for_hart_and_mode(hartid, mode);
-    let addr = PLIC.offset(CLAIM_REG).offset(0x1000 * context_num as usize);
+    let addr = PLIC
+        .offset_by(CLAIM_REG)
+        .offset_by(0x1000 * context_num as usize);
     reg_ptr(addr)
 }
 
@@ -144,6 +148,6 @@ fn get_context_num_for_hart_and_mode(hartid: u8, mode: Mode) -> u32 {
 
 #[inline]
 /// All PLIC registers are 32 bit
-fn reg_ptr(reg_addr: Address) -> Reg {
-    reg_addr.as_byte_ptr_mut().cast::<u32>()
+fn reg_ptr(reg_addr: PhysicalAddress) -> Reg {
+    resolve_mmio_addr(reg_addr).as_byte_ptr_mut().cast::<u32>()
 }

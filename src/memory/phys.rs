@@ -1,7 +1,7 @@
 //! Kernel's physical memory allocator singleton and associated functions
 // TODO: heap allocator based on Allocator so that kernel can use the heap for its internal needs, too?
 
-use super::address::Address;
+use super::address::PhysicalAddress;
 pub use super::physical_page_allocator::{AllocationError, PhysicalPage, PhysicalPageAllocator};
 use super::PAGE_SIZE;
 use crate::platform::QemuVirtMachine::{HEAP_END, HEAP_START};
@@ -32,8 +32,8 @@ pub fn free(page: PhysicalPage) {
 pub struct Stats {
     pub num_pages: usize,
     pub allocated_pages: usize,
-    pub phys_start: Address,
-    pub phys_end: Address,
+    pub phys_start: PhysicalAddress,
+    pub phys_end: PhysicalAddress,
 }
 /// Exposes some stats about current allocator
 pub fn stats() -> Stats {

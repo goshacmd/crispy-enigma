@@ -6,7 +6,8 @@
 use bit_field::BitField;
 
 use crate::console;
-use crate::memory::Address;
+use crate::memory::PhysicalAddress;
+use crate::platform::QemuVirtMachine::resolve_mmio_addr;
 use crate::trap;
 
 const LCR: usize = 3; // line control register
@@ -26,17 +27,17 @@ const LSR_TRANSMIT_HOLDING_EMPTY_BIT: usize = 5;
 // FIXME: this breaks if attempting to print too much at once
 
 pub struct Uart {
-    base_address: Address,
+    base_address: PhysicalAddress,
 }
 
 impl Uart {
     /// UART is memory-mapped, accepts base address of UART device in memory
-    pub fn new(base_address: Address) -> Uart {
+    pub fn new(base_address: PhysicalAddress) -> Uart {
         Uart { base_address }
     }
 
     fn mem_ptr(&self) -> *mut u8 {
-        self.base_address.as_byte_ptr_mut()
+        resolve_mmio_addr(self.base_address).as_byte_ptr_mut()
     }
 
     pub fn init(&mut self) {

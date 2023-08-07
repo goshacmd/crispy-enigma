@@ -318,6 +318,7 @@ pub struct Satp {
     bits: u64,
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub enum SatpMode {
     /// no translation or protection
     Bare = 0,
