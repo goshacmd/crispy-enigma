@@ -14,7 +14,7 @@ use crate::spinlock::Spinlock;
 pub fn init() {}
 
 pub fn init_hart() {
-    let handler_addr = addr_of_asm_interrupt_handler();
+    let handler_addr = addr_of_asm_kernel_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
     s_csr::set_stvec(stvec);
 
@@ -113,7 +113,7 @@ fn handle_device_interrupt() {
     }
 }
 
-/// Gets called via assembly code
+/// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
 extern "C" fn s_kernel_trap_handler() {
     let sepc = s_csr::sepc();
@@ -127,11 +127,34 @@ extern "C" fn s_kernel_trap_handler() {
             // software interrupt means it's machine-level-forwarded timer interrupt
             s_csr::Interrupt::SupervisorSoft => handle_clock_interrupt(),
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
-            _ => println!("other interrupt: {:?}", int),
+            _ => println!("other kernel interrupt: {:?}", int),
         },
         STrap::Exception(exc) => {
             // TODO: handle exceptions in kernel and user code differently
-            panic!("exception occurred: {:?}", exc)
+            panic!("kernel exception occurred: {:?}", exc)
+        }
+    }
+}
+
+/// Gets called via assembly code if an interrupt occurs while running in U-mode
+#[no_mangle]
+extern "C" fn s_user_trap_handler() {
+    let sepc = s_csr::sepc();
+    let sstatus = s_csr::sstatus();
+    let scause = s_csr::scause();
+
+    // TODO: print helpful info in case of kernel exceptions
+
+    match scause.trap() {
+        STrap::Interrupt(int) => match int {
+            // software interrupt means it's machine-level-forwarded timer interrupt
+            s_csr::Interrupt::SupervisorSoft => handle_clock_interrupt(),
+            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
+            _ => println!("other user interrupt: {:?}", int),
+        },
+        STrap::Exception(exc) => {
+            // TODO: handle exceptions in kernel and user code differently
+            panic!("user exception occurred: {:?}", exc)
         }
     }
 }
@@ -143,8 +166,13 @@ fn clock_interrupt() {
 }
 
 #[inline]
-fn addr_of_asm_interrupt_handler() -> u64 {
+fn addr_of_asm_kernel_interrupt_handler() -> u64 {
     _supervisor_kernel_interrupt_handler as *const u64 as u64
+}
+
+#[inline]
+fn addr_of_asm_user_interrupt_handler() -> u64 {
+    _supervisor_user_interrupt_handler as *const u64 as u64
 }
 
 // TODO: save floating point registers, too?
@@ -251,6 +279,17 @@ _supervisor_kernel_interrupt_handler:",
     sret
 "
 );
+// TODO
+global_asm!(
+    "
+.global _supervisor_user_interrupt_handler
+.align 4
+_supervisor_user_interrupt_handler:
+    # TODO
+    j _supervisor_user_interrupt_handler
+"
+);
 extern "C" {
     fn _supervisor_kernel_interrupt_handler() -> ();
+    fn _supervisor_user_interrupt_handler() -> ();
 }
