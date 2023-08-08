@@ -12,7 +12,7 @@ use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
 };
 use crate::process::Process;
-use crate::riscv::{s_csr, sfence_vma_all};
+use crate::riscv::s_csr;
 use crate::trap::Trapframe;
 
 pub use super::paging::{AccessControl, Permissions};
