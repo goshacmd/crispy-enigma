@@ -2,8 +2,7 @@ use core::arch::asm;
 use core::mem::MaybeUninit;
 
 use crate::kernel::get_hartid;
-use crate::memory::{phys, vm, PhysicalAddress, VirtualAddress, PAGE_SIZE};
-use crate::platform::QemuVirtMachine::{KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR};
+use crate::memory::{vm, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN};
 use crate::trap;
 
 // WIP
@@ -32,9 +31,7 @@ pub fn scheduler() -> ! {
 
         loop {
             trap::run_process_for_slice(&mut proc);
-            println!("ran slice; back on main thread! a1={}", unsafe {
-                (*proc.trapframe).a1
-            });
+            println!("ran slice; back on main thread! a1={}", proc.trapframe().a1);
         }
     }
 
@@ -46,105 +43,42 @@ const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
 
 pub struct Process {
     pub pid: u64,
-    pub page_table: vm::RootPageTable,
-    pub trapframe: *mut trap::Trapframe,
+    pub memory: vm::ProcessVirtualMemory,
     pub kernel_thread_context: trap::HartContext,
-    pub kernel_thread_stack_virt_start: usize,
+}
+impl Process {
+    #[inline]
+    pub fn trapframe(&mut self) -> &trap::Trapframe {
+        self.memory.trapframe()
+    }
 
-    kernel_thread_stack_page: phys::PhysicalPage,
+    #[inline]
+    pub fn trapframe_mut(&mut self) -> &mut trap::Trapframe {
+        self.memory.trapframe_mut()
+    }
+
+    #[inline]
+    pub fn page_table_ppn(&self) -> PPN {
+        self.memory.page_table_ppn()
+    }
 }
 
 fn create_process(program_addr: PhysicalAddress) -> Process {
     // TODO: support arbitrary program length
     // TODO: support customizable stack length
 
-    let page_table_frame =
-        phys::zalloc().expect("could not allocate a physical page for process's page table");
-    let mut page_table = vm::RootPageTable::from_physical_page(page_table_frame);
-
-    // map kernel into process's address space
-    vm::map_kernel_in_process_address_space(&mut page_table);
-
-    // copy program code, allocate stack, etc
-    let code_pages: usize = 1; //  TODO: not actually used yet
-    let code_phys_page =
-        phys::zalloc().expect("could not allocate a physical page for process's code");
-    unsafe {
-        core::ptr::copy(
-            program_addr.as_byte_ptr_mut(),
-            code_phys_page.as_byte_ptr_mut(),
-            PAGE_SIZE,
-        );
-    }
-    page_table
-        .map_page(
-            CODE_START_VIRT_ADDR.vpn(),
-            code_phys_page.ppn(),
-            vm::Permissions::ReadExecute,
-            vm::AccessControl::UserAccessible,
-        )
-        .expect("could not map process's code page");
-    let pc = CODE_START_VIRT_ADDR._as_usize();
-
-    let stack_pages: usize = 1; // TODO: not actually used yet
-    let stack_phys_page =
-        phys::zalloc().expect("could not allocate a physical page for process's stack");
-    page_table
-        .map_page(
-            STACK_START_VIRT_ADDR.vpn(),
-            stack_phys_page.ppn(),
-            vm::Permissions::ReadWrite,
-            vm::AccessControl::UserAccessible,
-        )
-        .expect("could not map process's stack page");
-    let sp = STACK_START_VIRT_ADDR.offset_by(PAGE_SIZE - 1)._as_usize();
-    // TODO: stack guard page
-
-    // trapframe
-    let trapframe_phys_page =
-        phys::zalloc().expect("could not allocate a physical page for process's trap frame");
-    let trapframe = trapframe_phys_page
-        .as_byte_ptr_mut()
-        .cast::<trap::Trapframe>();
-    unsafe {
-        (*trapframe).sp = sp;
-        (*trapframe).pc = pc;
-    }
-    page_table
-        .map_page(
-            TRAPFRAME_VIRT_ADDR.vpn(),
-            trapframe_phys_page.ppn(),
-            vm::Permissions::ReadWrite,
-            vm::AccessControl::SupervisorOnly,
-        )
-        .expect("could not map process's trapframe page");
-
-    // kernel thread's stack, etc
-    let kernel_stack_page =
-        phys::zalloc().expect("could not allocate a physical page for process's kernel stack");
-    let kernel_stack_virt_addr = KERNEL_STACK_VIRT_ADDR;
-    let kernel_stack_start_virt = KERNEL_STACK_VIRT_ADDR.offset_by(PAGE_SIZE - 1)._as_usize();
-    page_table
-        .map_page(
-            kernel_stack_virt_addr.vpn(),
-            kernel_stack_page.ppn(),
-            vm::Permissions::ReadWrite,
-            vm::AccessControl::SupervisorOnly,
-        )
-        .expect("could not map process's kernel thread stack page");
-    // TODO: guard page after (technically before) kernel stack
+    let mut memory =
+        vm::ProcessVirtualMemory::init().expect("could not allocate memory for the process");
+    memory.load_program_code(program_addr, PAGE_SIZE); // FIXME
 
     let mut kernel_thread_context = trap::HartContext::empty();
     kernel_thread_context.ra = trap::switch_to_user_mode as usize;
-    kernel_thread_context.sp = kernel_stack_start_virt;
+    kernel_thread_context.sp = memory.kernel_stack_start_virt_addr()._as_usize();
 
     Process {
-        pid: 1,
-        page_table,
-        trapframe,
+        pid: 1, // FIXME atomic counter
+        memory,
         kernel_thread_context,
-        kernel_thread_stack_virt_start: kernel_stack_start_virt,
-        kernel_thread_stack_page: kernel_stack_page,
     }
 }
 

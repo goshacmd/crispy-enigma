@@ -36,7 +36,6 @@ pub mod QemuVirtMachine {
     /// This takes into account whether mapping is currently enabled.
     /// Just adding the offset is more efficient than walking kernel page table
     pub fn resolve_mmio_addr(phys_addr: PhysicalAddress) -> VirtualAddress {
-        // TODO: use offset
         let offset = if vm::has_mapped_kernel() {
             MMIO_VIRT_OFFSET
         } else {

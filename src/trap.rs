@@ -225,6 +225,7 @@ extern "C" {
 
 #[derive(Copy, Clone)]
 struct HartExec {
+    // TODO: replace pointer with ref
     current_process: Option<*mut process::Process>,
     main_thread_context: HartContext,
 }
@@ -239,11 +240,10 @@ impl HartExec {
 
 #[inline]
 /// When process kernel thread returns, execution will resume from this point
-pub fn switch_to_main_kernel_thread(proc: *mut process::Process) {
+pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
     let main_thread_context_ptr: *mut HartContext =
         &mut get_current_hart_exec().main_thread_context;
-    let process_kernel_thread_context_ptr: *mut HartContext =
-        unsafe { &mut (*proc).kernel_thread_context };
+    let process_kernel_thread_context_ptr: *mut HartContext = &mut proc.kernel_thread_context;
 
     unsafe {
         _switch_hart_thread_context(process_kernel_thread_context_ptr, main_thread_context_ptr);
@@ -252,19 +252,17 @@ pub fn switch_to_main_kernel_thread(proc: *mut process::Process) {
 
 #[inline]
 /// When main kernel thread returns, execution will resume from this point
-pub fn switch_to_kernel_thread(proc: *mut process::Process) {
-    unsafe {
-        s_csr::set_satp(s_csr::Satp::new(
-            s_csr::SatpMode::Sv39,
-            (*proc).pid,
-            (*proc).page_table.ppn().value(),
-        ));
-    }
+pub fn switch_to_kernel_thread(proc: &mut process::Process) {
+    s_csr::set_satp(s_csr::Satp::new(
+        s_csr::SatpMode::Sv39,
+        proc.pid,
+        proc.page_table_ppn().value(),
+    ));
 
     let main_thread_context_ptr: *mut HartContext =
         &mut get_current_hart_exec().main_thread_context;
-    let process_kernel_thread_context_ptr: *mut HartContext =
-        unsafe { &mut (*proc).kernel_thread_context };
+    let process_kernel_thread_context_ptr: *mut HartContext = &mut proc.kernel_thread_context;
+
     unsafe {
         _switch_hart_thread_context(main_thread_context_ptr, process_kernel_thread_context_ptr);
     }
@@ -330,10 +328,8 @@ extern "C" fn s_user_trap_handler() -> ! {
     let hart_exec = get_current_hart_exec();
     let proc = unsafe { hart_exec.current_process.unwrap().as_mut() }.unwrap();
     // Save user program counter
-    let tf = proc.trapframe;
-    unsafe {
-        (*tf).pc = s_csr::sepc() as usize;
-    }
+    let tf = proc.trapframe_mut();
+    tf.pc = s_csr::sepc() as usize;
 
     let scause = s_csr::scause();
 
@@ -615,7 +611,7 @@ fn switch_hart_to_user_process(proc: &mut process::Process) {
     s_csr::set_satp(s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
         proc.pid,
-        proc.page_table.ppn().value(),
+        proc.page_table_ppn().value(),
     ));
 }
 
@@ -641,16 +637,15 @@ pub fn switch_to_user_mode() -> ! {
     // return to user mode with interrupts enabled
     s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
 
+    let kernel_sp = proc.memory.kernel_stack_start_virt_addr();
+    let trapframe = proc.trapframe_mut();
+
     // set program counter
-    unsafe {
-        s_csr::set_sepc((*proc.trapframe).pc as u64);
-    }
+    s_csr::set_sepc(trapframe.pc as u64);
 
     // set kernel attrs
-    unsafe {
-        (*proc.trapframe).kernel_hartid = get_hartid() as usize;
-        (*proc.trapframe).kernel_sp = proc.kernel_thread_stack_virt_start;
-    }
+    trapframe.kernel_hartid = get_hartid() as usize;
+    trapframe.kernel_sp = kernel_sp._as_usize();
 
     unsafe {
         asm!(

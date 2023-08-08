@@ -8,8 +8,11 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
-use crate::platform::QemuVirtMachine::{self, map_mmio_addr, map_physical_addr};
+use crate::platform::QemuVirtMachine::{
+    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
+};
 use crate::riscv::{s_csr, sfence_vma_all};
+use crate::trap::Trapframe;
 
 pub use super::paging::{AccessControl, Permissions};
 use super::paging::{PageTable, PageTableEntry, RawPageTable, RawPageTableEntry};
@@ -35,60 +38,10 @@ pub fn init() {
         "vm: page table entry size is not what was expected"
     );
 
-    let page = phys::zalloc().expect("vm: failed to allocate a page for kernel");
+    let kernel_page_table = KernelRootPageTable::init();
     unsafe {
-        KERNEL_ROOT_PAGE_TABLE.write(RootPageTable::from_physical_page(page));
+        KERNEL_ROOT_PAGE_TABLE.write(kernel_page_table);
     }
-
-    let kern_table = get_kernel_page_table();
-    // TODO: move set up of these mappings to `platform`, maybe?
-    // Map memory-mapped IO devices to the very high virtual addresses
-    // - UART registers (read & write)
-    kern_table
-        .map_many_pages(
-            map_mmio_addr(QemuVirtMachine::UART0).vpn(),
-            QemuVirtMachine::UART0.ppn(),
-            1,
-            Permissions::ReadWrite,
-            AccessControl::SupervisorOnly,
-        )
-        .expect("vm: could not map UART region for the kernel");
-
-    // - PLIC registers (read & write)
-    kern_table
-        .map_many_pages(
-            map_mmio_addr(QemuVirtMachine::PLIC).vpn(),
-            QemuVirtMachine::PLIC.ppn(),
-            1024,
-            Permissions::ReadWrite,
-            AccessControl::SupervisorOnly,
-        )
-        .expect("vm: could not map PLIC region for the kernel");
-
-    // Direct-map kernel code, data, and actual physical memory
-    // - kernel text & executable (read & exec)
-    kern_table
-        .map_many_pages(
-            map_physical_addr(QemuVirtMachine::KERNEL_START).vpn(),
-            QemuVirtMachine::KERNEL_START.ppn(),
-            pages_between(QemuVirtMachine::KERNEL_START, QemuVirtMachine::TEXT_END()),
-            Permissions::ReadExecute,
-            AccessControl::SupervisorOnly,
-        )
-        .expect("vm: could not map kernel executable region for the kernel");
-
-    // - the rest of the physical memory that we'll be using (read & write)
-    kern_table
-        .map_many_pages(
-            map_physical_addr(QemuVirtMachine::TEXT_END()).vpn(),
-            QemuVirtMachine::TEXT_END().ppn(),
-            pages_between(QemuVirtMachine::TEXT_END(), QemuVirtMachine::HEAP_END()),
-            Permissions::ReadWrite,
-            AccessControl::SupervisorOnly,
-        )
-        .expect("vm: could not map rest of physical memory region for the kernel");
-
-    // TODO: other mappings? (other devices, kernel stack for each process, etc)
 }
 
 /// Configures current hart to enable kernel page table mapping
@@ -102,19 +55,10 @@ pub fn switch_to_kernel_page_table() {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
         0,
-        get_kernel_page_table().ppn().value(),
+        get_kernel_page_table().page_table.ppn().value(),
     );
     s_csr::set_satp(satp);
     sfence_vma_all();
-}
-
-/// Adds mapping of kernel virtual addresses inside process address space, accessible only by supervisor mode
-pub fn map_kernel_in_process_address_space(process_page_table: &mut RootPageTable) {
-    let kernel_page_table = get_kernel_page_table();
-    // start with 1; 0 is the only root-level entry that will be used by user process anyway
-    for i in 1..511 {
-        *process_page_table.page_table.nth(i).bits() = *kernel_page_table.page_table.nth(i).bits();
-    }
 }
 
 pub fn has_mapped_kernel() -> bool {
@@ -125,9 +69,230 @@ pub fn has_mapped_kernel() -> bool {
     s_csr::satp().mode() != s_csr::SatpMode::Bare
 }
 
-static mut KERNEL_ROOT_PAGE_TABLE: MaybeUninit<RootPageTable> = MaybeUninit::uninit();
+pub struct KernelRootPageTable {
+    page_table: RootPageTable,
+}
+impl KernelRootPageTable {
+    fn init() -> KernelRootPageTable {
+        let page = phys::zalloc().expect("vm: failed to allocate a page for kernel");
+        let mut kern_table = RootPageTable::from_physical_page(page);
+
+        // TODO: move set up of these mappings to `platform`, maybe?
+        // Map memory-mapped IO devices to the very high virtual addresses
+        // - UART registers (read & write)
+        kern_table
+            .map_many_pages(
+                map_mmio_addr(QemuVirtMachine::UART0).vpn(),
+                QemuVirtMachine::UART0.ppn(),
+                1,
+                Permissions::ReadWrite,
+                AccessControl::SupervisorOnly,
+            )
+            .expect("vm: could not map UART region for the kernel");
+
+        // - PLIC registers (read & write)
+        kern_table
+            .map_many_pages(
+                map_mmio_addr(QemuVirtMachine::PLIC).vpn(),
+                QemuVirtMachine::PLIC.ppn(),
+                1024,
+                Permissions::ReadWrite,
+                AccessControl::SupervisorOnly,
+            )
+            .expect("vm: could not map PLIC region for the kernel");
+
+        // Direct-map kernel code, data, and actual physical memory
+        // - kernel text & executable (read & exec)
+        kern_table
+            .map_many_pages(
+                map_physical_addr(QemuVirtMachine::KERNEL_START).vpn(),
+                QemuVirtMachine::KERNEL_START.ppn(),
+                pages_between(QemuVirtMachine::KERNEL_START, QemuVirtMachine::TEXT_END()),
+                Permissions::ReadExecute,
+                AccessControl::SupervisorOnly,
+            )
+            .expect("vm: could not map kernel executable region for the kernel");
+
+        // - the rest of the physical memory that we'll be using (read & write)
+        kern_table
+            .map_many_pages(
+                map_physical_addr(QemuVirtMachine::TEXT_END()).vpn(),
+                QemuVirtMachine::TEXT_END().ppn(),
+                pages_between(QemuVirtMachine::TEXT_END(), QemuVirtMachine::HEAP_END()),
+                Permissions::ReadWrite,
+                AccessControl::SupervisorOnly,
+            )
+            .expect("vm: could not map rest of physical memory region for the kernel");
+
+        // TODO: other mappings? (other devices, kernel stack for each process, etc)
+
+        KernelRootPageTable {
+            page_table: kern_table,
+        }
+    }
+}
+
+const CODE_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x2000_0000);
+const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
+pub struct ProcessVirtualMemory {
+    page_table: RootPageTable,
+    code_phys_page: phys::PhysicalPage,
+    stack_phys_page: phys::PhysicalPage,
+    trapframe_phys_page: phys::PhysicalPage,
+    kernel_stack_phys_page: phys::PhysicalPage,
+}
+// TODO: free proces memory on drop? but do not remove kernel mapping subpages
+impl ProcessVirtualMemory {
+    /// Initializes the address space for a process by:
+    /// - allocating and mapping a program stack page
+    /// - allocating and mapping a program code page
+    /// - allocating and mapping a trapframe page
+    /// - allocating and mapping a kernel stack page
+    /// - mapping kernel space into upper half of process address space
+    /// - initializes `sp` and `pc` of the trapframe
+    pub fn init() -> Option<ProcessVirtualMemory> {
+        // TODO: support arbitrary program length
+        // TODO: support customizable stack length
+        // TODO: free any allocated pages on initialization error
+        // TODO: guard pages around process and kernel stacks?
+
+        let page_table_frame = phys::zalloc().ok()?;
+        let mut page_table = RootPageTable::from_physical_page(page_table_frame);
+
+        // map kernel into process's address space
+        map_kernel_in_process_address_space(&mut page_table);
+
+        // code page
+        let code_phys_page = phys::zalloc().ok()?;
+        page_table
+            .map_page(
+                CODE_START_VIRT_ADDR.vpn(),
+                code_phys_page.ppn(),
+                Permissions::ReadExecute,
+                AccessControl::UserAccessible,
+            )
+            .ok()?;
+
+        // stack page
+        let stack_phys_page = phys::zalloc().ok()?;
+        page_table
+            .map_page(
+                STACK_START_VIRT_ADDR.vpn(),
+                stack_phys_page.ppn(),
+                Permissions::ReadWrite,
+                AccessControl::UserAccessible,
+            )
+            .ok()?;
+
+        // trapframe
+        let trapframe_phys_page = phys::zalloc().ok()?;
+        page_table
+            .map_page(
+                TRAPFRAME_VIRT_ADDR.vpn(),
+                trapframe_phys_page.ppn(),
+                Permissions::ReadWrite,
+                AccessControl::SupervisorOnly,
+            )
+            .ok()?;
+
+        // kernel thread stack
+        let kernel_stack_phys_page = phys::zalloc().ok()?;
+        let kernel_stack_virt_addr = KERNEL_STACK_VIRT_ADDR;
+        let kernel_stack_start_virt = KERNEL_STACK_VIRT_ADDR.offset_by(PAGE_SIZE - 1)._as_usize();
+        page_table
+            .map_page(
+                kernel_stack_virt_addr.vpn(),
+                kernel_stack_phys_page.ppn(),
+                Permissions::ReadWrite,
+                AccessControl::SupervisorOnly,
+            )
+            .expect("could not map process's kernel thread stack page");
+
+        let mut memory = ProcessVirtualMemory {
+            page_table: page_table,
+            code_phys_page,
+            trapframe_phys_page,
+            stack_phys_page,
+            kernel_stack_phys_page,
+        };
+
+        // init trapframe
+        let trapframe = memory.trapframe_mut();
+        trapframe.pc = memory.code_start_virt_addr()._as_usize();
+        trapframe.sp = memory.stack_start_virt_addr()._as_usize();
+
+        Some(memory)
+    }
+
+    pub fn load_program_code(&mut self, program_start_addr: PhysicalAddress, program_lenth: usize) {
+        assert!(program_lenth <= PAGE_SIZE); // FIXME once multiple code pages are supported
+        unsafe {
+            core::ptr::copy(
+                program_start_addr.as_byte_ptr_mut(),
+                self.code_phys_page.as_byte_ptr_mut(),
+                program_lenth,
+            );
+        }
+    }
+
+    #[inline]
+    pub fn page_table_ppn(&self) -> PPN {
+        self.page_table.ppn()
+    }
+
+    #[inline]
+    pub fn code_start_virt_addr(&self) -> VirtualAddress {
+        CODE_START_VIRT_ADDR
+    }
+
+    /// returns the address of the logical start of the stack, which is the physical end of the stack, since stack grows downwards
+    #[inline]
+    pub fn stack_start_virt_addr(&self) -> VirtualAddress {
+        STACK_START_VIRT_ADDR.offset_by(PAGE_SIZE - 1)
+    }
+
+    /// returns the address of the logical start of the kernel thread stack, which is the physical end of the stack, since stack grows downwards
+    #[inline]
+    pub fn kernel_stack_start_virt_addr(&self) -> VirtualAddress {
+        KERNEL_STACK_VIRT_ADDR.offset_by(PAGE_SIZE - 1)
+    }
+
+    #[inline]
+    pub fn trapframe(&self) -> &Trapframe {
+        unsafe {
+            self.trapframe_phys_page
+                .as_byte_ptr_mut()
+                .cast::<Trapframe>()
+                .as_ref()
+                .unwrap()
+        }
+    }
+
+    #[inline]
+    pub fn trapframe_mut(&self) -> &mut Trapframe {
+        unsafe {
+            self.trapframe_phys_page
+                .as_byte_ptr_mut()
+                .cast::<Trapframe>()
+                .as_mut()
+                .unwrap()
+        }
+    }
+}
+
+/// Adds mapping of kernel virtual addresses inside process address space, accessible only by supervisor mode
+fn map_kernel_in_process_address_space(process_page_table: &mut RootPageTable) {
+    let kernel_page_table = get_kernel_page_table();
+    // start with 1; 0 is the only root-level entry that will be used by user process anyway
+    for i in 1..511 {
+        *process_page_table.page_table.nth(i).bits() =
+            *kernel_page_table.page_table.page_table.nth(i).bits();
+    }
+}
+
+static mut KERNEL_ROOT_PAGE_TABLE: MaybeUninit<KernelRootPageTable> = MaybeUninit::uninit();
 #[inline]
-pub fn get_kernel_page_table() -> &'static mut RootPageTable {
+pub fn get_kernel_page_table() -> &'static mut KernelRootPageTable {
     unsafe { KERNEL_ROOT_PAGE_TABLE.assume_init_mut() }
 }
 
@@ -145,7 +310,7 @@ fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
 /// Its methods only make sense at the root table level.
 /// Only this struct is exposed outside of `vm` module
 #[repr(transparent)]
-pub struct RootPageTable {
+struct RootPageTable {
     page_table: PageTable,
     _physical_page: PhantomData<phys::PhysicalPage>,
 }
@@ -318,7 +483,9 @@ impl RootPageTable {
     }
 }
 
-pub fn print_debug_info(root: &RootPageTable) {
+pub fn print_debug_kernel_info() {
+    let root = &get_kernel_page_table().page_table;
+
     // FIXME: this can cause stack overflow
     println!("\npage table at: {:#x}", root.ppn().to_address());
     println!("- LEVEL 2");
