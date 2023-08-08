@@ -31,12 +31,17 @@ impl Console {
     }
 
     pub fn receive_uart_char(&mut self, ch: char) {
+        // this is called while a lock on console is held, therefore we can't use println! here directly
         // FIXME: do something other than echo
         match ch {
-            BACKSPACE_IN | BACKSPACE_OUT => print!("{} {}", BACKSPACE_OUT, BACKSPACE_OUT),
+            BACKSPACE_IN | BACKSPACE_OUT => {
+                self.uart.putc_sync(BACKSPACE_OUT);
+                self.uart.putc_sync(' ');
+                self.uart.putc_sync(BACKSPACE_OUT);
+            }
             // newline
-            NEWLINE_1 | NEWLINE_2 => print!("\n"),
-            _ => print!("{}", ch),
+            NEWLINE_1 | NEWLINE_2 => self.uart.putc_sync('\n'),
+            _ => self.uart.putc_sync(ch),
         }
     }
 }
