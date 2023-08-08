@@ -216,7 +216,6 @@ pub enum Interrupt {
     SupervisorExternal,
     Unknown,
 }
-
 impl Interrupt {
     pub fn from(code: u64) -> Interrupt {
         match code {
@@ -248,7 +247,6 @@ pub enum Exception {
     StorePageFault,
     Unknown,
 }
-
 impl Exception {
     pub fn from(code: u64) -> Exception {
         match code {

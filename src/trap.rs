@@ -598,7 +598,8 @@ extern "C" {
 
 pub fn run_process_for_slice(proc: &mut process::Process) {
     switch_hart_to_user_process(proc);
-    switch_to_kernel_thread(proc);
+    switch_to_kernel_thread(proc); // will return when kernel thread yields
+
     // once returned to main thread:
     vm::activate_kernel_page_table();
 }
@@ -621,9 +622,6 @@ pub fn switch_to_user_mode() -> ! {
             .as_mut()
             .unwrap()
     };
-
-    let hart_exec = get_current_hart_exec();
-    hart_exec.current_process = Some(proc);
 
     // while in user mode, use a different interrupt handler
     let handler_addr = addr_of_asm_user_interrupt_handler();
