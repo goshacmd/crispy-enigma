@@ -1,8 +1,7 @@
-use core::arch::asm;
 use core::mem::MaybeUninit;
 
 use crate::kernel::get_hartid;
-use crate::memory::{vm, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN};
+use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::trap;
 
 // WIP
@@ -16,8 +15,9 @@ use crate::trap;
 static mut ONLY_PROCESS: MaybeUninit<Process> = MaybeUninit::uninit();
 
 pub fn init() {
+    let (test_program_addr, test_program_size) = loader::load_test_program();
     unsafe {
-        ONLY_PROCESS.write(create_process(PhysicalAddress::new(test_program as usize)));
+        ONLY_PROCESS.write(create_process(test_program_addr, test_program_size));
     }
 }
 
@@ -37,9 +37,6 @@ pub fn scheduler() -> ! {
 
     loop {}
 }
-
-const CODE_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x2000_0000);
-const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
 
 pub struct Process {
     pub pid: u64,
@@ -63,13 +60,10 @@ impl Process {
     }
 }
 
-fn create_process(program_addr: PhysicalAddress) -> Process {
-    // TODO: support arbitrary program length
-    // TODO: support customizable stack length
-
+fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process {
     let mut memory =
         vm::ProcessVirtualMemory::init().expect("could not allocate memory for the process");
-    memory.load_program_code(program_addr, PAGE_SIZE); // FIXME
+    memory.load_program_code(program_addr, program_size); // FIXME
 
     let mut kernel_thread_context = trap::HartContext::empty();
     kernel_thread_context.ra = trap::switch_to_user_mode as usize;
@@ -82,11 +76,24 @@ fn create_process(program_addr: PhysicalAddress) -> Process {
     }
 }
 
-extern "C" fn test_program() {
-    unsafe {
-        asm!("li a1, 5");
-        loop {
-            asm!("addi a1, a1, 1");
+mod loader {
+    use crate::memory::{PhysicalAddress, PAGE_SIZE};
+    use core::arch::asm;
+
+    const TEST_PROGRAM_SIZE: usize = PAGE_SIZE;
+    extern "C" fn test_program() {
+        unsafe {
+            asm!("li a1, 5");
+            loop {
+                asm!("addi a1, a1, 1");
+            }
         }
+    }
+
+    pub fn load_test_program() -> (PhysicalAddress, usize) {
+        let program_addr = PhysicalAddress::new(test_program as usize);
+        let program_size = TEST_PROGRAM_SIZE;
+
+        (program_addr, program_size)
     }
 }
