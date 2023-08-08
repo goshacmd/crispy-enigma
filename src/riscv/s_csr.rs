@@ -3,7 +3,7 @@
 use bit_field::BitField;
 use core::arch::asm;
 
-use crate::riscv::m_csr::{Tvec, SPP};
+pub use crate::riscv::m_csr::{Tvec, SPP};
 
 // TODO: #[inline] _all_
 

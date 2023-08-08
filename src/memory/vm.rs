@@ -91,6 +91,11 @@ pub fn init() {
 
 /// Configures current hart to enable kernel page table mapping
 pub fn init_hart() {
+    switch_to_kernel_page_table();
+}
+
+#[inline]
+pub fn switch_to_kernel_page_table() {
     sfence_vma_all();
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
@@ -99,6 +104,15 @@ pub fn init_hart() {
     );
     s_csr::set_satp(satp);
     sfence_vma_all();
+}
+
+/// Adds mapping of kernel virtual addresses inside process address space, accessible only by supervisor mode
+pub fn map_kernel_in_process_address_space(process_page_table: &mut RootPageTable) {
+    let kernel_page_table = get_kernel_page_table();
+    // start with 1; 0 is the only root-level entry that will be used by user process anyway
+    for i in 1..511 {
+        *process_page_table.page_table.nth(i).bits() = *kernel_page_table.page_table.nth(i).bits();
+    }
 }
 
 pub fn has_mapped_kernel() -> bool {
@@ -122,6 +136,8 @@ fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
     (to - from) / PAGE_SIZE
 }
 
+// TODO: maybe separate structure for kernel and process page tables?
+
 /// Level-2 (root) page table
 ///
 /// Its methods only make sense at the root table level.
@@ -142,7 +158,7 @@ impl RootPageTable {
     }
 
     #[inline]
-    fn ppn(&self) -> PPN {
+    pub fn ppn(&self) -> PPN {
         self.page_table.ppn()
     }
 
@@ -198,27 +214,28 @@ impl RootPageTable {
     }
 
     /// Free all page tables as well as memory pages, except for `root` (self)
-    pub fn unmap_all(&mut self) {
-        for mut level2_entry in self.page_table.valid_entries_iter_mut() {
-            let level1_table = &mut level2_entry
-                .pointed_to_page_table()
-                .expect("could not find level 1 page table");
+    // FIXME: this will delete kernel page tables and data pages, need to be rewritten to take that into account
+    // pub fn unmap_all(&mut self) {
+    //     for mut level2_entry in self.page_table.valid_entries_iter_mut() {
+    //         let level1_table = &mut level2_entry
+    //             .pointed_to_page_table()
+    //             .expect("could not find level 1 page table");
 
-            for mut level1_entry in level1_table.valid_entries_iter_mut() {
-                let level0_table = &mut level1_entry
-                    .pointed_to_page_table()
-                    .expect("could not find level 0 page table");
+    //         for mut level1_entry in level1_table.valid_entries_iter_mut() {
+    //             let level0_table = &mut level1_entry
+    //                 .pointed_to_page_table()
+    //                 .expect("could not find level 0 page table");
 
-                for mut level0_entry in level0_table.valid_entries_iter_mut() {
-                    RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level0_entry);
-                }
+    //             for mut level0_entry in level0_table.valid_entries_iter_mut() {
+    //                 RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level0_entry);
+    //             }
 
-                RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level1_entry);
-            }
+    //             RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level1_entry);
+    //         }
 
-            RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level2_entry);
-        }
-    }
+    //         RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level2_entry);
+    //     }
+    // }
 
     fn virt_page_number_to_phys_page_number(&self, vpn: VPN) -> Option<PPN> {
         // NOTE: this does not support leaf nodes at any level, only at level 0
@@ -568,6 +585,7 @@ pub fn print_debug_info(root: &RootPageTable) {
             virt_space_2,
             sub2_entry.ppn().to_address()
         );
+        continue;
 
         println!(
             "-- LEVEL 1 (@ frame {:#12x})",

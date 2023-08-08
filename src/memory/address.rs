@@ -240,7 +240,7 @@ impl VirtualAddress {
     }
 
     #[inline]
-    pub fn is_pagealigned(&self) -> bool {
+    pub fn is_page_aligned(&self) -> bool {
         self.is_aligned(PAGE_SIZE)
     }
 

@@ -8,6 +8,7 @@ use crate::console;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
 use crate::plic;
+use crate::process;
 use crate::trap;
 use crate::uart::Uart;
 
@@ -20,12 +21,8 @@ use crate::uart::Uart;
 // - guard pages to detect kernel's own stack overflow
 
 // immediate TODOs:
-// - macros for parts of context-switch related code, maybe? see https://github.com/RWTH-OS/eduOS-rs/blob/master/src/arch/x86_64/kernel/switch.rs#L65
-//   this could make context & even mode switch code easier to grasp and maintain
-//
-// - each process's page table can have an entry that points to kernel page tables, which would eliminate the need to duplicate all kernel _entries_ in each process's tables
-// - alt: large/huge pages
-// - (based on the above) vm/page dealloc code structured so that when user process page table is destroyed, kernel page tables are never actually removed from memory
+// - alt: large/huge pages for easier kernel ID mapping and mapping of kernel in process's address space
+// - vm/page dealloc code structured so that when user process page table is destroyed, kernel page tables are never actually removed from memory
 //   ^ and especially not actual kernel pages
 
 /// Current hart ID. machine mode starter puts hartid into tp register, which this helper reads
@@ -85,6 +82,8 @@ pub extern "C" fn kmain() -> ! {
         plic::init_hart();
         println!("  PLIC initialized");
 
+        process::init();
+
         main_hart_signal_init_done();
 
         println!("kernel init completed, hart {}", hartid);
@@ -100,5 +99,5 @@ pub extern "C" fn kmain() -> ! {
         println!("hart {} ready", hartid);
     }
 
-    loop {}
+    process::scheduler();
 }
