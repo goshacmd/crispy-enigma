@@ -4,13 +4,15 @@
 // TODO: wrapper types that indicate level of page table/page entry
 // TODO: rust-ify PageTable and PageTableEntry structs so that a relationship between them exists, so that we can free them/etc as we would other, normal data structures
 
-use bit_field::BitField;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
 use crate::platform::QemuVirtMachine::{self, map_mmio_addr, map_physical_addr};
 use crate::riscv::{s_csr, sfence_vma_all};
+
+pub use super::paging::{AccessControl, Permissions};
+use super::paging::{PageTable, PageTableEntry, RawPageTable, RawPageTableEntry};
 
 #[derive(Copy, Clone, Debug)]
 pub enum AllocationError {
@@ -48,7 +50,7 @@ pub fn init() {
             QemuVirtMachine::UART0.ppn(),
             1,
             Permissions::ReadWrite,
-            false,
+            AccessControl::SupervisorOnly,
         )
         .expect("vm: could not map UART region for the kernel");
 
@@ -59,7 +61,7 @@ pub fn init() {
             QemuVirtMachine::PLIC.ppn(),
             1024,
             Permissions::ReadWrite,
-            false,
+            AccessControl::SupervisorOnly,
         )
         .expect("vm: could not map PLIC region for the kernel");
 
@@ -71,7 +73,7 @@ pub fn init() {
             QemuVirtMachine::KERNEL_START.ppn(),
             pages_between(QemuVirtMachine::KERNEL_START, QemuVirtMachine::TEXT_END()),
             Permissions::ReadExecute,
-            false,
+            AccessControl::SupervisorOnly,
         )
         .expect("vm: could not map kernel executable region for the kernel");
 
@@ -82,7 +84,7 @@ pub fn init() {
             QemuVirtMachine::TEXT_END().ppn(),
             pages_between(QemuVirtMachine::TEXT_END(), QemuVirtMachine::HEAP_END()),
             Permissions::ReadWrite,
-            false,
+            AccessControl::SupervisorOnly,
         )
         .expect("vm: could not map rest of physical memory region for the kernel");
 
@@ -169,7 +171,7 @@ impl RootPageTable {
         vpn: VPN,
         ppn: PPN,
         permissions: Permissions,
-        user_mode_accessible: bool,
+        access_control: AccessControl,
     ) -> Result<(), AllocationError> {
         let mut level1_table = RootPageTable::create_subtable_for_vpn_segment_in_table(
             &mut self.page_table,
@@ -184,7 +186,7 @@ impl RootPageTable {
             vpn.index0() as usize,
             ppn,
             permissions,
-            user_mode_accessible,
+            access_control,
         );
 
         Ok(())
@@ -197,14 +199,14 @@ impl RootPageTable {
         base_ppn: PPN,
         num_pages: usize,
         permissions: Permissions,
-        user_mode_accessible: bool,
+        access_control: AccessControl,
     ) -> Result<(), AllocationError> {
         for offset in 0..num_pages {
             let result = self.map_page(
                 base_vpn.offset_by(offset),
                 base_ppn.offset_by(offset),
                 permissions,
-                user_mode_accessible,
+                access_control,
             );
             if result.is_err() {
                 return result;
@@ -306,268 +308,13 @@ impl RootPageTable {
         vpn_segment: usize,
         ppn: PPN,
         permissions: Permissions,
-        user_mode_accessible: bool,
+        access_control: AccessControl,
     ) -> PageTableEntry {
         let mut entry = table.vpn_segment_entry(vpn_segment);
 
-        entry.set_data_page_pointer(ppn, permissions, user_mode_accessible);
+        entry.set_data_page_pointer(ppn, permissions, access_control);
 
         entry
-    }
-}
-
-/// Index is a segment of VPN. In a three-level page table system, the virtual address will have three such VPN segments in it.
-/// vpn[2] indexes root page table
-/// vpn[1] indexes the next level page table
-/// vpn[0] indexes the next level page tablr
-const ENTRIES_PER_TABLE: usize = 512;
-type RawPageTable = [RawPageTableEntry; ENTRIES_PER_TABLE];
-
-#[repr(transparent)]
-pub struct PageTable {
-    mem_ptr: *mut RawPageTable,
-}
-impl PageTable {
-    fn from_ppn(ppn: PPN) -> PageTable {
-        PageTable {
-            mem_ptr: ppn.to_page_start_ptr().cast::<RawPageTable>(),
-        }
-    }
-
-    fn from_physical_page(page: &phys::PhysicalPage) -> PageTable {
-        PageTable {
-            mem_ptr: page.as_byte_ptr_mut().cast::<RawPageTable>(),
-        }
-    }
-
-    /// Returns physical memory page
-    fn ppn(&self) -> PPN {
-        let addr = PhysicalAddress::new(self.mem_ptr as usize);
-        addr.ppn()
-    }
-
-    /// Returns a lower-level page table for the VPN segment, but only if the entry is marked as valid and is non-leaf
-    fn get_subtable_for_vpn_segment(&self, vpn_segment: usize) -> Option<PageTable> {
-        let entry = self.vpn_segment_entry(vpn_segment);
-        entry.pointed_to_page_table()
-    }
-
-    /// Get an entry by its index (VPN segment)
-    fn vpn_segment_entry(&self, vpn_segment: usize) -> PageTableEntry {
-        self.nth(vpn_segment)
-    }
-
-    /// Get an iterator over valid entries of the page table
-    // FIXME: drop the `static` lifetime specifier
-    fn valid_entries_iter_mut<'a>(&'a mut self) -> impl Iterator<Item = PageTableEntry> + 'a {
-        self.iter().filter(|entry| entry.valid())
-    }
-
-    fn iter<'a>(&'a self) -> impl Iterator<Item = PageTableEntry> + 'a {
-        PageTableIter {
-            curr: 0,
-            page_table: self,
-        }
-    }
-
-    fn nth(&self, index: usize) -> PageTableEntry {
-        let entry_ptr = unsafe { self.mem_ptr.cast::<RawPageTableEntry>().add(index) };
-        PageTableEntry::from_ptr(entry_ptr)
-    }
-}
-
-struct PageTableIter<'a> {
-    curr: usize,
-    page_table: &'a PageTable,
-}
-
-impl<'a> Iterator for PageTableIter<'a> {
-    type Item = PageTableEntry;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let current = self.curr;
-        if current >= ENTRIES_PER_TABLE {
-            return None;
-        }
-        self.curr += 1;
-
-        Some(self.page_table.nth(current))
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum Permissions {
-    NextLevelPointer,
-    ReadOnly,
-    ReadWrite,
-    ExecuteOnly,
-    ReadExecute,
-    ReadWriteExecute,
-}
-impl Permissions {
-    #[inline]
-    fn from_bits(bits: u64) -> Permissions {
-        match bits {
-            0b000 => Self::NextLevelPointer,
-            0b001 => Self::ReadOnly,
-            0b011 => Self::ReadWrite,
-            0b100 => Self::ExecuteOnly,
-            0b101 => Self::ReadExecute,
-            0b111 => Self::ReadWriteExecute,
-            _ => unreachable!(),
-        }
-    }
-
-    #[inline]
-    fn to_bits(&self) -> u64 {
-        match self {
-            Self::NextLevelPointer => 0b000,
-            Self::ReadOnly => 0b001,
-            Self::ReadWrite => 0b011,
-            Self::ExecuteOnly => 0b100,
-            Self::ReadExecute => 0b101,
-            Self::ReadWriteExecute => 0b111,
-        }
-    }
-}
-
-/// See https://five-embeddev.com/riscv-isa-manual/latest/supervisor.html#sec:sv39
-type RawPageTableEntry = u64;
-
-#[repr(transparent)]
-struct PageTableEntry {
-    mem_ptr: *mut RawPageTableEntry,
-}
-impl PageTableEntry {
-    fn from_ptr(mem_ptr: *mut RawPageTableEntry) -> PageTableEntry {
-        PageTableEntry { mem_ptr }
-    }
-
-    #[inline]
-    fn bits(&self) -> &mut u64 {
-        unsafe { self.mem_ptr.as_mut().unwrap() }
-    }
-
-    fn set_next_level_page_table_pointer(&mut self, ppn: PPN) {
-        *self.bits() = 0;
-        self.set_ppn(ppn);
-        self.set_valid(true);
-    }
-
-    fn set_data_page_pointer(&mut self, ppn: PPN, p: Permissions, user_mode_accessible: bool) {
-        *self.bits() = 0;
-        self.set_ppn(ppn);
-        self.set_permissions(p);
-        self.set_user_mode_accessible(user_mode_accessible);
-        self.set_valid(true);
-    }
-
-    #[inline]
-    fn valid(&self) -> bool {
-        self.bits().get_bit(0)
-    }
-
-    #[inline]
-    fn set_valid(&mut self, v: bool) {
-        self.bits().set_bit(0, v);
-    }
-
-    #[inline]
-    fn permissions(&self) -> Permissions {
-        Permissions::from_bits(self.bits().get_bits(1..4))
-    }
-
-    #[inline]
-    fn set_permissions(&mut self, p: Permissions) {
-        self.bits().set_bits(1..4, p.to_bits());
-    }
-
-    #[inline]
-    fn is_leaf(&self) -> bool {
-        self.permissions() != Permissions::NextLevelPointer
-    }
-
-    #[inline]
-    fn user_mode_accessible(&self) -> bool {
-        self.bits().get_bit(4)
-    }
-
-    #[inline]
-    fn set_user_mode_accessible(&mut self, v: bool) {
-        self.bits().set_bit(4, v);
-    }
-
-    #[inline]
-    fn global(&self) -> bool {
-        self.bits().get_bit(5)
-    }
-
-    #[inline]
-    fn set_global(&mut self, v: bool) {
-        self.bits().set_bit(5, v);
-    }
-
-    #[inline]
-    fn accessed(&self) -> bool {
-        self.bits().get_bit(6)
-    }
-
-    #[inline]
-    fn set_accessed(&mut self, v: bool) {
-        self.bits().set_bit(6, v);
-    }
-
-    #[inline]
-    fn dirty(&self) -> bool {
-        self.bits().get_bit(7)
-    }
-
-    #[inline]
-    fn set_dirty(&mut self, v: bool) {
-        self.bits().set_bit(7, v);
-    }
-
-    #[inline]
-    /// These bits are not interpreted by the CPU, supervisor is free to use them however
-    fn supervisor_bits(&self) -> u64 {
-        self.bits().get_bits(8..11)
-    }
-
-    #[inline]
-    /// These bits are not interpreted by the CPU, supervisor is free to use them however
-    fn set_supervisor_bits(&mut self, v: u64) {
-        self.bits().set_bits(8..11, v);
-    }
-
-    #[inline]
-    /// Physical page number
-    fn ppn(&self) -> PPN {
-        PPN::from_value(self.bits().get_bits(10..54))
-    }
-
-    #[inline]
-    fn set_ppn(&mut self, ppn: PPN) {
-        self.bits().set_bits(10..54, ppn.value());
-    }
-
-    /// Get the physical page that this table entry points to.
-    /// In case of leaf entries, that would be the data page;
-    /// in case of non-leaf entries, that would be a page containing another level of page table
-    fn pointed_to_physical_page(&mut self) -> Option<phys::PhysicalPage> {
-        if !self.valid() {
-            return None;
-        }
-        Some(phys::PhysicalPage::from_memory_start_ptr(
-            self.ppn().to_page_start_ptr(),
-        ))
-    }
-
-    /// Get the page table that this table entry points to. Will return None if called on a non-leaf entry
-    fn pointed_to_page_table(&self) -> Option<PageTable> {
-        if !self.valid() || self.is_leaf() {
-            return None;
-        }
-        Some(PageTable::from_ppn(self.ppn()))
     }
 }
 
@@ -585,7 +332,6 @@ pub fn print_debug_info(root: &RootPageTable) {
             virt_space_2,
             sub2_entry.ppn().to_address()
         );
-        continue;
 
         println!(
             "-- LEVEL 1 (@ frame {:#12x})",

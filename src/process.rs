@@ -81,7 +81,7 @@ fn create_process(program_addr: PhysicalAddress) -> Process {
             CODE_START_VIRT_ADDR.vpn(),
             code_phys_page.ppn(),
             vm::Permissions::ReadExecute,
-            true,
+            vm::AccessControl::UserAccessible,
         )
         .expect("could not map process's code page");
     let pc = CODE_START_VIRT_ADDR._as_usize();
@@ -94,7 +94,7 @@ fn create_process(program_addr: PhysicalAddress) -> Process {
             STACK_START_VIRT_ADDR.vpn(),
             stack_phys_page.ppn(),
             vm::Permissions::ReadWrite,
-            true,
+            vm::AccessControl::UserAccessible,
         )
         .expect("could not map process's stack page");
     let sp = STACK_START_VIRT_ADDR.offset_by(PAGE_SIZE - 1)._as_usize();
@@ -115,7 +115,7 @@ fn create_process(program_addr: PhysicalAddress) -> Process {
             TRAPFRAME_VIRT_ADDR.vpn(),
             trapframe_phys_page.ppn(),
             vm::Permissions::ReadWrite,
-            false,
+            vm::AccessControl::SupervisorOnly,
         )
         .expect("could not map process's trapframe page");
 
@@ -129,7 +129,7 @@ fn create_process(program_addr: PhysicalAddress) -> Process {
             kernel_stack_virt_addr.vpn(),
             kernel_stack_page.ppn(),
             vm::Permissions::ReadWrite,
-            false,
+            vm::AccessControl::SupervisorOnly,
         )
         .expect("could not map process's kernel thread stack page");
     // TODO: guard page after (technically before) kernel stack
