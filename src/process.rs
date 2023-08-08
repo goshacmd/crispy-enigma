@@ -30,6 +30,10 @@ pub fn scheduler() -> ! {
         let mut proc = unsafe { ONLY_PROCESS.assume_init_mut() };
 
         loop {
+            // FIXME: should probably make sure to enable interrupts here? but doing so currently breaks
+            // trap::interrupts_on();
+            // FIXME: things break if trying to type anything into the console. might be the same cause as ^
+
             trap::run_process_for_slice(&mut proc);
             println!("ran slice; back on main thread! a1={}", proc.trapframe().a1);
         }

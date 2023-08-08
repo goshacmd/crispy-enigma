@@ -72,7 +72,7 @@ pub extern "C" fn kmain() -> ! {
 
         memory::vm::init();
         memory::vm::init_hart();
-        // memory::vm::print_debug_info(memory::vm::get_kernel_page_table());
+        // memory::vm::print_kernel_debug_info();
         println!("  virtual memory initialized, switched to virtual addresses");
 
         trap::init();

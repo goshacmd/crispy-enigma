@@ -600,7 +600,7 @@ pub fn run_process_for_slice(proc: &mut process::Process) {
     switch_hart_to_user_process(proc);
     switch_to_kernel_thread(proc);
     // once returned to main thread:
-    vm::switch_to_kernel_page_table();
+    vm::activate_kernel_page_table();
 }
 
 fn switch_hart_to_user_process(proc: &mut process::Process) {
@@ -608,11 +608,7 @@ fn switch_hart_to_user_process(proc: &mut process::Process) {
     hart_exec.current_process = Some(proc);
 
     // switch to process page table
-    s_csr::set_satp(s_csr::Satp::new(
-        s_csr::SatpMode::Sv39,
-        proc.pid,
-        proc.page_table_ppn().value(),
-    ));
+    vm::activate_process_page_table(proc);
 }
 
 pub fn switch_to_user_mode() -> ! {

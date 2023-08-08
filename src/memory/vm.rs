@@ -11,6 +11,7 @@ use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
 };
+use crate::process::Process;
 use crate::riscv::{s_csr, sfence_vma_all};
 use crate::trap::Trapframe;
 
@@ -46,19 +47,27 @@ pub fn init() {
 
 /// Configures current hart to enable kernel page table mapping
 pub fn init_hart() {
-    switch_to_kernel_page_table();
+    activate_kernel_page_table();
 }
 
 #[inline]
-pub fn switch_to_kernel_page_table() {
-    sfence_vma_all();
+pub fn activate_kernel_page_table() {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
         0,
         get_kernel_page_table().page_table.ppn().value(),
     );
     s_csr::set_satp(satp);
-    sfence_vma_all();
+}
+
+#[inline]
+pub fn activate_process_page_table(proc: &Process) {
+    let satp = s_csr::Satp::new(
+        s_csr::SatpMode::Sv39,
+        proc.pid,
+        proc.memory.page_table_ppn().value(),
+    );
+    s_csr::set_satp(satp);
 }
 
 pub fn has_mapped_kernel() -> bool {
@@ -292,7 +301,7 @@ fn map_kernel_in_process_address_space(process_page_table: &mut RootPageTable) {
 
 static mut KERNEL_ROOT_PAGE_TABLE: MaybeUninit<KernelRootPageTable> = MaybeUninit::uninit();
 #[inline]
-pub fn get_kernel_page_table() -> &'static mut KernelRootPageTable {
+fn get_kernel_page_table() -> &'static mut KernelRootPageTable {
     unsafe { KERNEL_ROOT_PAGE_TABLE.assume_init_mut() }
 }
 
@@ -483,7 +492,7 @@ impl RootPageTable {
     }
 }
 
-pub fn print_debug_kernel_info() {
+pub fn print_kernel_debug_info() {
     let root = &get_kernel_page_table().page_table;
 
     // FIXME: this can cause stack overflow
