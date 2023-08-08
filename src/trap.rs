@@ -16,13 +16,15 @@ use crate::spinlock::Spinlock;
 pub fn init() {}
 
 pub fn init_hart() {
+    activate_kernel_interrupt_handler();
+
+    interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
+}
+
+fn activate_kernel_interrupt_handler() {
     let handler_addr = addr_of_asm_kernel_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
     s_csr::set_stvec(stvec);
-
-    // FIXME: timer not quite working properly;
-    // for some reason, timer interrupt is fired much, much more frequentyl
-    interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
 // TODO: this should be per-process instead of per hart
@@ -321,9 +323,7 @@ pub struct Trapframe {
 #[no_mangle]
 extern "C" fn s_user_trap_handler() -> ! {
     // Now that we're in the kernel, switch to kernel interrupt handler
-    let handler_addr = addr_of_asm_kernel_interrupt_handler();
-    let stvec = Tvec::new(TrapMode::Direct, handler_addr);
-    s_csr::set_stvec(stvec);
+    activate_kernel_interrupt_handler();
 
     let hart_exec = get_current_hart_exec();
     let proc = unsafe { hart_exec.current_process.unwrap().as_mut() }.unwrap();
