@@ -1,3 +1,5 @@
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use crate::kernel::get_hartid;
 use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::trap::{self, switch_to_main_kernel_thread};
@@ -10,20 +12,38 @@ use crate::trap::{self, switch_to_main_kernel_thread};
 // TODO: clean up memory if any stage of process creation fails
 
 // TODO: queue
-static mut SINGLE_PROCESS_SCHEDULER: SingleProcessScheduler = SingleProcessScheduler::new();
+static mut SCHEDULER: RoundRobinScheduler = RoundRobinScheduler::new();
 
 pub fn init() {
-    let (test_program_addr, test_program_size) = loader::load_test_program();
-    let mut scheduler: &mut SingleProcessScheduler;
-    unsafe { scheduler = &mut SINGLE_PROCESS_SCHEDULER };
+    let mut scheduler: &mut RoundRobinScheduler;
+    unsafe { scheduler = &mut SCHEDULER };
+
+    let (test_program_addr1, test_program_size1) = loader::load_test_program1();
     scheduler
-        .add_process(create_process(test_program_addr, test_program_size))
-        .expect("could not schedule test program");
+        .add_process(create_process(test_program_addr1, test_program_size1))
+        .expect("could not schedule test program 1");
+
+    let (test_program_addr2, test_program_size2) = loader::load_test_program2();
+    scheduler
+        .add_process(create_process(test_program_addr2, test_program_size2))
+        .expect("could not schedule test program 2");
 }
 
 pub fn yield_to_scheduler(current_process: &mut Process) {
     current_process.status = ProcessStatus::Runnable;
     switch_to_main_kernel_thread(current_process);
+    // TODO: clear hart's current process
+}
+
+pub fn exit(current_process: &mut Process, exit_code: usize) -> ! {
+    // TODO: clear hart's current process
+    // TODO: clean up?
+    current_process.status = ProcessStatus::Dead;
+    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+    switch_to_main_kernel_thread(current_process);
+    // will never return
+    println!("zombie");
+    loop {}
 }
 
 pub fn scheduler() -> ! {
@@ -32,8 +52,8 @@ pub fn scheduler() -> ! {
 
     if get_hartid() == 0 {
         // TODO proper scheduler
-        let mut scheduler: &mut SingleProcessScheduler;
-        unsafe { scheduler = &mut SINGLE_PROCESS_SCHEDULER };
+        let mut scheduler: &mut RoundRobinScheduler;
+        unsafe { scheduler = &mut SCHEDULER };
 
         scheduler.scheduler();
     }
@@ -49,41 +69,49 @@ enum ProcessCreationError {
 // TODO: support multiple processes
 // TODO: support multiple harts
 // TODO: locks around each process so that process picking & updating is synchronized
-struct SingleProcessScheduler {
-    only_process: Option<Process>,
+const MAX_PROCESSES: usize = 4;
+struct RoundRobinScheduler {
+    processes: [Option<Process>; MAX_PROCESSES],
 }
-impl SingleProcessScheduler {
-    pub const fn new() -> SingleProcessScheduler {
-        SingleProcessScheduler { only_process: None }
+impl RoundRobinScheduler {
+    pub const fn new() -> RoundRobinScheduler {
+        RoundRobinScheduler {
+            processes: [None, None, None, None],
+        }
     }
 
     fn add_process(&mut self, process: Process) -> Result<(), ProcessCreationError> {
-        match &self.only_process {
-            Some(_) => Err(ProcessCreationError::OutOfSlots),
-            None => {
-                self.only_process = Some(process);
-                Ok(())
+        // TODO: lock?
+        for i in 0..MAX_PROCESSES {
+            if self.processes[i].is_none() {
+                self.processes[i] = Some(process);
+                return Ok(());
             }
         }
+        Err(ProcessCreationError::OutOfSlots)
     }
 
     fn scheduler(&mut self) -> ! {
         loop {
             trap::interrupts_on();
 
-            match &mut self.only_process {
-                None => continue,
-                Some(ref mut process) => {
-                    // TODO: lock
-                    if process.status != ProcessStatus::Runnable {
-                        continue;
-                    }
+            for maybe_process in &mut self.processes {
+                match maybe_process {
+                    None => continue,
+                    Some(ref mut process) => {
+                        // TODO: lock
+                        if process.status != ProcessStatus::Runnable {
+                            continue;
+                        }
 
-                    process.status = ProcessStatus::Running;
-                    trap::run_process_for_slice(process);
+                        // println!("running pid={}", process.pid);
 
-                    if process.status == ProcessStatus::Dead {
-                        println!("process exited");
+                        process.status = ProcessStatus::Running;
+                        trap::run_process_for_slice(process);
+
+                        if process.status == ProcessStatus::Dead {
+                            println!("pid={} exited", process.pid);
+                        }
                     }
                 }
             }
@@ -98,6 +126,11 @@ pub enum ProcessStatus {
     Dead,
 }
 
+static mut NEXT_PID: AtomicU64 = AtomicU64::new(1);
+fn get_next_pid() -> u64 {
+    unsafe { &NEXT_PID }.fetch_add(1, Ordering::SeqCst)
+}
+
 pub struct Process {
     pub pid: u64,
     pub status: ProcessStatus,
@@ -106,7 +139,7 @@ pub struct Process {
 }
 impl Process {
     #[inline]
-    pub fn trapframe(&mut self) -> &trap::Trapframe {
+    pub fn trapframe(&self) -> &trap::Trapframe {
         self.memory.trapframe()
     }
 
@@ -131,7 +164,7 @@ fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process
     kernel_thread_context.sp = memory.kernel_stack_start_virt_addr()._as_usize();
 
     Process {
-        pid: 1, // FIXME atomic counter
+        pid: get_next_pid(),
         status: ProcessStatus::Runnable,
         memory,
         kernel_thread_context,
@@ -155,28 +188,64 @@ mod loader {
     }
 
     const TEST_PROGRAM_SIZE: usize = PAGE_SIZE;
-    extern "C" fn test_program() {
-        unsafe {
-            asm!("li a1, 5");
-            let mut x = 5;
-            loop {
-                asm!("addi a1, a1, 1");
-                x += 1;
 
-                if x % 500000000 == 0 {
-                    break;
-                }
+    mod test_program1 {
+        use core::arch::asm;
 
-                if x % 100000000 == 0 {
-                    syscall_print!(x);
+        pub extern "C" fn test_program1() {
+            unsafe {
+                asm!("li a1, 5");
+                let mut x = 5;
+                loop {
+                    asm!("addi a1, a1, 1");
+                    x += 1;
+
+                    if x % 500000000 == 0 {
+                        break;
+                    }
+
+                    if x % 100000000 == 0 {
+                        syscall_print!(x);
+                    }
                 }
+                syscall_exit!(0);
             }
-            syscall_exit!(0);
         }
     }
 
-    pub fn load_test_program() -> (PhysicalAddress, usize) {
-        let program_addr = PhysicalAddress::new(test_program as usize);
+    pub fn load_test_program1() -> (PhysicalAddress, usize) {
+        let program_addr = PhysicalAddress::new(test_program1::test_program1 as usize);
+        let program_size = TEST_PROGRAM_SIZE;
+
+        (program_addr, program_size)
+    }
+
+    mod test_program2 {
+        use core::arch::asm;
+
+        pub extern "C" fn test_program2() {
+            unsafe {
+                asm!("li a1, 5");
+                let mut x = 0;
+                loop {
+                    asm!("addi a1, a1, 1");
+                    x += 1;
+
+                    if x % 50 == 0 {
+                        break;
+                    }
+
+                    if x % 10 == 0 {
+                        syscall_print!(x);
+                    }
+                }
+                syscall_exit!(0);
+            }
+        }
+    }
+
+    pub fn load_test_program2() -> (PhysicalAddress, usize) {
+        let program_addr = PhysicalAddress::new(test_program2::test_program2 as usize);
         let program_size = TEST_PROGRAM_SIZE;
 
         (program_addr, program_size)

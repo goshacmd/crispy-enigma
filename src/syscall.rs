@@ -1,5 +1,4 @@
-use crate::process::{Process, ProcessStatus};
-use crate::trap::switch_to_main_kernel_thread;
+use crate::process::{exit, Process, ProcessStatus};
 
 type SyscallHandler = fn(process: &mut Process) -> usize;
 
@@ -36,7 +35,7 @@ pub fn handle_syscall(process: &mut Process) {
 // arg 1-6 - unused
 fn handle_sys_print(process: &mut Process) -> usize {
     let a0 = process.trapframe().a0;
-    println!("print call: {}", a0);
+    println!("print call (pid {}): {}", process.pid, a0);
     return 0;
 }
 
@@ -44,12 +43,5 @@ fn handle_sys_print(process: &mut Process) -> usize {
 fn handler_sys_exit(process: &mut Process) -> usize {
     let exit_code = process.trapframe().a0;
 
-    println!("exiting");
-    // TODO: clean up?
-    process.status = ProcessStatus::Dead;
-    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread(process);
-    // will never return
-    println!("zombie");
-    loop {}
+    exit(process, exit_code);
 }
