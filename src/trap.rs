@@ -42,8 +42,18 @@ fn hart_int_status() -> &'static mut HartInterruptsStatus {
     unsafe { &mut HART_INT_STATUS[get_hartid() as usize] }
 }
 
+#[inline]
 pub fn interrupts_enabled() -> bool {
     s_csr::sstatus().sie()
+}
+
+/// Enables device interrupts
+pub fn interrupts_on() {
+    s_csr::set_sstatus(s_csr::sstatus().set_sie(true));
+}
+/// Disables device interrupts
+pub fn interrupts_off() {
+    s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
 }
 
 /// Run the passed closure by pausing interrupts before execution and unpausing after.
@@ -86,15 +96,6 @@ pub fn unpause_interrupts() {
     if hart_int_status().num_pauses == 0 && hart_int_status().prev_interrupts_enabled {
         interrupts_on();
     }
-}
-
-/// Enables device interrupts
-pub fn interrupts_on() {
-    s_csr::set_sstatus(s_csr::sstatus().set_sie(true));
-}
-/// Disables device interrupts
-pub fn interrupts_off() {
-    s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
 }
 
 // clock interrupt is raised in machine mode as supervisor software interrupt
@@ -243,6 +244,17 @@ impl HartExec {
 #[inline]
 /// When process kernel thread returns, execution will resume from this point
 pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
+    if interrupts_enabled() {
+        println!("switch to main interruptable");
+        loop {}
+    }
+    if hart_int_status().num_pauses > 0 {
+        println!("cannot hold process kernel thread locks across switches to main thread");
+        loop {}
+    }
+
+    let prev_interrupts_enabled = hart_int_status().prev_interrupts_enabled;
+
     let main_thread_context_ptr: *mut HartContext =
         &mut get_current_hart_exec().main_thread_context;
     let process_kernel_thread_context_ptr: *mut HartContext = &mut proc.kernel_thread_context;
@@ -250,6 +262,8 @@ pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
     unsafe {
         _switch_hart_thread_context(process_kernel_thread_context_ptr, main_thread_context_ptr);
     }
+
+    hart_int_status().prev_interrupts_enabled = prev_interrupts_enabled;
 }
 
 #[inline]
@@ -597,19 +611,18 @@ extern "C" {
 }
 
 pub fn run_process_for_slice(proc: &mut process::Process) {
-    switch_hart_to_user_process(proc);
-    switch_to_kernel_thread(proc); // will return when kernel thread yields
+    interrupts_off();
 
-    // once returned to main thread:
-    vm::activate_kernel_page_table();
-}
-
-fn switch_hart_to_user_process(proc: &mut process::Process) {
     let hart_exec = get_current_hart_exec();
     hart_exec.current_process = Some(proc);
 
     // switch to process page table
     vm::activate_process_page_table(proc);
+
+    switch_to_kernel_thread(proc); // will return when kernel thread yields
+
+    // once returned to main thread:
+    vm::activate_kernel_page_table();
 }
 
 pub fn switch_to_user_mode() -> ! {
