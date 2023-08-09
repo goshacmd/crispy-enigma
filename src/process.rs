@@ -3,6 +3,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use crate::context_switch::{ThreadContext, Trapframe};
 use crate::kernel::get_hartid;
 use crate::memory::{vm, PhysicalAddress, PPN};
+use crate::riscv::s_csr::Exception as CPUException;
 use crate::trap::{self, switch_to_main_kernel_thread};
 
 // WIP
@@ -30,16 +31,23 @@ pub fn init() {
 pub fn yield_to_scheduler(current_process: &mut Process) {
     current_process.status = ProcessStatus::Runnable;
     switch_to_main_kernel_thread(current_process);
-    // TODO: clear hart's current process
 }
 
 pub fn exit(current_process: &mut Process, exit_code: usize) -> ! {
-    // TODO: clear hart's current process
-    // TODO: clean up?
-    current_process.status = ProcessStatus::Dead(exit_code);
+    // TODO: clean up process memory
+    current_process.status = ProcessStatus::Dead(ProcessTerminationCause::Exit(exit_code));
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
     switch_to_main_kernel_thread(current_process);
     // will never return
+    println!("zombie");
+    loop {}
+}
+
+pub fn fault(current_process: &mut Process, exception: CPUException) -> ! {
+    // TODO: clean up process memory
+    current_process.status = ProcessStatus::Dead(ProcessTerminationCause::Fault(exception));
+    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+    switch_to_main_kernel_thread(current_process);
     println!("zombie");
     loop {}
 }
@@ -108,8 +116,16 @@ impl RoundRobinScheduler {
                         process.status = ProcessStatus::Running;
                         trap::run_process_for_slice(process);
 
-                        if let ProcessStatus::Dead(_) = process.status {
-                            println!("pid={} exited", process.pid);
+                        if let ProcessStatus::Dead(cause) = process.status {
+                            match cause {
+                                ProcessTerminationCause::Exit(code) => println!(
+                                    "process pid={} exited with code {}",
+                                    process.pid, code
+                                ),
+                                ProcessTerminationCause::Fault(exc) => {
+                                    println!("process pid={} terminated for {:?}", process.pid, exc)
+                                }
+                            }
                         }
                     }
                 }
@@ -122,7 +138,13 @@ impl RoundRobinScheduler {
 pub enum ProcessStatus {
     Runnable,
     Running,
-    Dead(usize), // exit code
+    Dead(ProcessTerminationCause),
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
+pub enum ProcessTerminationCause {
+    Exit(usize), // exit code
+    Fault(CPUException),
 }
 
 static mut NEXT_PID: AtomicU64 = AtomicU64::new(1);
@@ -209,6 +231,7 @@ mod loader {
                     x += 1;
 
                     if x % 500000000 == 0 {
+                        (800 as *mut u8).write(1);
                         break;
                     }
 

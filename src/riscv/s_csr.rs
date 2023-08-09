@@ -230,7 +230,7 @@ impl Interrupt {
     }
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 pub enum Exception {
     InstructionAddressMisaligned,
     InstructionAccessFault,

@@ -244,8 +244,7 @@ extern "C" fn s_user_trap_handler() -> ! {
                 handle_syscall(proc);
             }
             _ => {
-                // TODO: handle exceptions in kernel and user code differently
-                panic!("user exception occurred: {:?}", exc)
+                process::fault(proc, exc);
             }
         },
     }
@@ -260,14 +259,56 @@ fn clock_interrupt() {
     *ticks = 1;
 }
 
-#[inline]
-fn addr_of_asm_kernel_interrupt_handler() -> u64 {
-    _supervisor_kernel_interrupt_handler as *const u64 as u64
+pub fn run_process_for_slice(proc: &mut process::Process) {
+    interrupts_off();
+
+    let hart_exec = get_current_hart_exec();
+    hart_exec.current_process = Some(proc);
+
+    // switch to process page table
+    vm::activate_process_page_table(proc);
+
+    switch_to_kernel_thread(proc); // will return when kernel thread yields
+
+    // once returned to main thread:
+    hart_exec.current_process = None;
+    vm::activate_kernel_page_table();
 }
 
-#[inline]
-fn addr_of_asm_user_interrupt_handler() -> u64 {
-    _supervisor_user_interrupt_handler as *const u64 as u64
+pub fn switch_to_user_mode() -> ! {
+    interrupts_off();
+
+    let proc = unsafe {
+        get_current_hart_exec()
+            .current_process
+            .unwrap()
+            .as_mut()
+            .unwrap()
+    };
+
+    // while in user mode, use a different interrupt handler
+    let handler_addr = addr_of_asm_user_interrupt_handler();
+    let stvec = Tvec::new(TrapMode::Direct, handler_addr);
+    s_csr::set_stvec(stvec);
+
+    // return to user mode with interrupts enabled
+    s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
+
+    let kernel_sp = proc.memory().kernel_stack_start_virt_addr();
+    let trapframe = proc.trapframe_mut();
+
+    // set program counter
+    s_csr::set_sepc(trapframe.pc as u64);
+
+    // set kernel attrs
+    trapframe.kernel_hartid = get_hartid() as usize;
+    trapframe.kernel_sp = kernel_sp._as_usize();
+
+    unsafe {
+        asm!(supervisor_to_user_switch_and_sret!());
+    }
+
+    loop {}
 }
 
 // Timer interrupts will come here via machine-mode handler, everything else will come here directly.
@@ -310,54 +351,12 @@ extern "C" {
     fn _supervisor_kernel_interrupt_handler() -> ();
     fn _supervisor_user_interrupt_handler() -> ();
 }
-
-pub fn run_process_for_slice(proc: &mut process::Process) {
-    interrupts_off();
-
-    let hart_exec = get_current_hart_exec();
-    hart_exec.current_process = Some(proc);
-
-    // switch to process page table
-    vm::activate_process_page_table(proc);
-
-    switch_to_kernel_thread(proc); // will return when kernel thread yields
-
-    // once returned to main thread:
-    vm::activate_kernel_page_table();
+#[inline]
+fn addr_of_asm_kernel_interrupt_handler() -> u64 {
+    _supervisor_kernel_interrupt_handler as *const u64 as u64
 }
 
-pub fn switch_to_user_mode() -> ! {
-    interrupts_off();
-
-    let proc = unsafe {
-        get_current_hart_exec()
-            .current_process
-            .unwrap()
-            .as_mut()
-            .unwrap()
-    };
-
-    // while in user mode, use a different interrupt handler
-    let handler_addr = addr_of_asm_user_interrupt_handler();
-    let stvec = Tvec::new(TrapMode::Direct, handler_addr);
-    s_csr::set_stvec(stvec);
-
-    // return to user mode with interrupts enabled
-    s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
-
-    let kernel_sp = proc.memory().kernel_stack_start_virt_addr();
-    let trapframe = proc.trapframe_mut();
-
-    // set program counter
-    s_csr::set_sepc(trapframe.pc as u64);
-
-    // set kernel attrs
-    trapframe.kernel_hartid = get_hartid() as usize;
-    trapframe.kernel_sp = kernel_sp._as_usize();
-
-    unsafe {
-        asm!(supervisor_to_user_switch_and_sret!());
-    }
-
-    loop {}
+#[inline]
+fn addr_of_asm_user_interrupt_handler() -> u64 {
+    _supervisor_user_interrupt_handler as *const u64 as u64
 }
