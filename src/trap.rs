@@ -257,7 +257,7 @@ pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
 
     let main_thread_context_ptr: *mut HartContext =
         &mut get_current_hart_exec().main_thread_context;
-    let process_kernel_thread_context_ptr: *mut HartContext = &mut proc.kernel_thread_context;
+    let process_kernel_thread_context_ptr: *mut HartContext = proc.kernel_thread_context_mut();
 
     unsafe {
         _switch_hart_thread_context(process_kernel_thread_context_ptr, main_thread_context_ptr);
@@ -270,7 +270,7 @@ pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
 pub fn switch_to_kernel_thread(proc: &mut process::Process) {
     let main_thread_context_ptr: *mut HartContext =
         &mut get_current_hart_exec().main_thread_context;
-    let process_kernel_thread_context_ptr: *mut HartContext = &mut proc.kernel_thread_context;
+    let process_kernel_thread_context_ptr: *mut HartContext = proc.kernel_thread_context_mut();
 
     unsafe {
         _switch_hart_thread_context(main_thread_context_ptr, process_kernel_thread_context_ptr);
@@ -659,7 +659,7 @@ pub fn switch_to_user_mode() -> ! {
     // return to user mode with interrupts enabled
     s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
 
-    let kernel_sp = proc.memory.kernel_stack_start_virt_addr();
+    let kernel_sp = proc.memory().kernel_stack_start_virt_addr();
     let trapframe = proc.trapframe_mut();
 
     // set program counter

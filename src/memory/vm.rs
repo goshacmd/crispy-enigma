@@ -65,7 +65,7 @@ pub fn activate_process_page_table(proc: &Process) {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
         proc.pid,
-        proc.memory.page_table_ppn().value(),
+        proc.page_table_ppn().value(),
     );
     s_csr::set_satp(satp);
 }

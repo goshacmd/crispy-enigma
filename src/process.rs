@@ -66,6 +66,7 @@ enum ProcessCreationError {
 // TODO: support multiple harts
 // TODO: locks around each process so that process picking & updating is synchronized
 // TODO: queue (might be better to implement with kernel heap so that max process limit can be avoided)
+// TODO: priorities?
 const MAX_PROCESSES: usize = 4;
 struct RoundRobinScheduler {
     processes: [Option<Process>; MAX_PROCESSES],
@@ -131,8 +132,8 @@ fn get_next_pid() -> u64 {
 pub struct Process {
     pub pid: u64,
     pub status: ProcessStatus,
-    pub memory: vm::ProcessVirtualMemory,
-    pub kernel_thread_context: trap::HartContext,
+    memory: vm::ProcessVirtualMemory,
+    kernel_thread_context: trap::HartContext,
 }
 impl Process {
     #[inline]
@@ -148,6 +149,16 @@ impl Process {
     #[inline]
     pub fn page_table_ppn(&self) -> PPN {
         self.memory.page_table_ppn()
+    }
+
+    #[inline]
+    pub fn memory(&self) -> &vm::ProcessVirtualMemory {
+        &self.memory
+    }
+
+    #[inline]
+    pub fn kernel_thread_context_mut(&mut self) -> &mut trap::HartContext {
+        &mut self.kernel_thread_context
     }
 }
 
