@@ -353,7 +353,7 @@ extern "C" fn s_user_trap_handler() -> ! {
                 handle_clock_interrupt();
 
                 // TODO: decide if we want to give up CPU now
-                switch_to_main_kernel_thread(proc);
+                process::yield_to_scheduler(proc);
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),
@@ -365,7 +365,7 @@ extern "C" fn s_user_trap_handler() -> ! {
 
                 // TODO: interrupts on?
 
-                handle_syscall(tf);
+                handle_syscall(proc);
             }
             _ => {
                 // TODO: handle exceptions in kernel and user code differently

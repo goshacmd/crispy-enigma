@@ -1,8 +1,6 @@
-use core::mem::MaybeUninit;
-
 use crate::kernel::get_hartid;
 use crate::memory::{vm, PhysicalAddress, PPN};
-use crate::trap;
+use crate::trap::{self, switch_to_main_kernel_thread};
 
 // WIP
 
@@ -12,13 +10,20 @@ use crate::trap;
 // TODO: clean up memory if any stage of process creation fails
 
 // TODO: queue
-static mut ONLY_PROCESS: MaybeUninit<Process> = MaybeUninit::uninit();
+static mut SINGLE_PROCESS_SCHEDULER: SingleProcessScheduler = SingleProcessScheduler::new();
 
 pub fn init() {
     let (test_program_addr, test_program_size) = loader::load_test_program();
-    unsafe {
-        ONLY_PROCESS.write(create_process(test_program_addr, test_program_size));
-    }
+    let mut scheduler: &mut SingleProcessScheduler;
+    unsafe { scheduler = &mut SINGLE_PROCESS_SCHEDULER };
+    scheduler
+        .add_process(create_process(test_program_addr, test_program_size))
+        .expect("could not schedule test program");
+}
+
+pub fn yield_to_scheduler(current_process: &mut Process) {
+    current_process.status = ProcessStatus::Runnable;
+    switch_to_main_kernel_thread(current_process);
 }
 
 pub fn scheduler() -> ! {
@@ -27,20 +32,75 @@ pub fn scheduler() -> ! {
 
     if get_hartid() == 0 {
         // TODO proper scheduler
-        let mut proc = unsafe { ONLY_PROCESS.assume_init_mut() };
+        let mut scheduler: &mut SingleProcessScheduler;
+        unsafe { scheduler = &mut SINGLE_PROCESS_SCHEDULER };
 
-        loop {
-            trap::interrupts_on();
-
-            trap::run_process_for_slice(&mut proc);
-        }
+        scheduler.scheduler();
     }
 
     loop {}
 }
 
+#[derive(Copy, Clone, Debug)]
+enum ProcessCreationError {
+    OutOfSlots,
+}
+
+// TODO: support multiple processes
+// TODO: support multiple harts
+// TODO: locks around each process so that process picking & updating is synchronized
+struct SingleProcessScheduler {
+    only_process: Option<Process>,
+}
+impl SingleProcessScheduler {
+    pub const fn new() -> SingleProcessScheduler {
+        SingleProcessScheduler { only_process: None }
+    }
+
+    fn add_process(&mut self, process: Process) -> Result<(), ProcessCreationError> {
+        match &self.only_process {
+            Some(_) => Err(ProcessCreationError::OutOfSlots),
+            None => {
+                self.only_process = Some(process);
+                Ok(())
+            }
+        }
+    }
+
+    fn scheduler(&mut self) -> ! {
+        loop {
+            trap::interrupts_on();
+
+            match &mut self.only_process {
+                None => continue,
+                Some(ref mut process) => {
+                    // TODO: lock
+                    if process.status != ProcessStatus::Runnable {
+                        continue;
+                    }
+
+                    process.status = ProcessStatus::Running;
+                    trap::run_process_for_slice(process);
+
+                    if process.status == ProcessStatus::Dead {
+                        println!("process exited");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
+pub enum ProcessStatus {
+    Runnable,
+    Running,
+    Dead,
+}
+
 pub struct Process {
     pub pid: u64,
+    pub status: ProcessStatus,
     pub memory: vm::ProcessVirtualMemory,
     pub kernel_thread_context: trap::HartContext,
 }
@@ -72,6 +132,7 @@ fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process
 
     Process {
         pid: 1, // FIXME atomic counter
+        status: ProcessStatus::Runnable,
         memory,
         kernel_thread_context,
     }
@@ -87,6 +148,12 @@ mod loader {
         };
     }
 
+    macro_rules! syscall_exit {
+        ($x:expr) => {
+            unsafe { asm!("li a7, 9", "ecall", in("a0") $x); }
+        };
+    }
+
     const TEST_PROGRAM_SIZE: usize = PAGE_SIZE;
     extern "C" fn test_program() {
         unsafe {
@@ -96,10 +163,15 @@ mod loader {
                 asm!("addi a1, a1, 1");
                 x += 1;
 
+                if x % 500000000 == 0 {
+                    break;
+                }
+
                 if x % 100000000 == 0 {
                     syscall_print!(x);
                 }
             }
+            syscall_exit!(0);
         }
     }
 
