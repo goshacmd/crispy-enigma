@@ -1,9 +1,11 @@
+use core::ops::DerefMut;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::context_switch::{ThreadContext, Trapframe};
 use crate::kernel::get_hartid;
 use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
+use crate::spinlock::Spinlock;
 use crate::trap::{self, switch_to_main_kernel_thread};
 
 // WIP
@@ -26,6 +28,20 @@ pub fn init() {
     scheduler
         .add_process(create_process(test_program_addr2, test_program_size2))
         .expect("could not schedule test program 2");
+}
+
+pub fn scheduler() -> ! {
+    // TODO: support other harts
+    // TODO: locks around each process
+
+    if get_hartid() == 0 {
+        let scheduler: &mut RoundRobinScheduler;
+        unsafe { scheduler = &mut SCHEDULER };
+
+        scheduler.scheduler();
+    }
+
+    loop {}
 }
 
 pub fn yield_to_scheduler(current_process: &mut Process) {
@@ -52,20 +68,6 @@ pub fn fault(current_process: &mut Process, exception: CPUException) -> ! {
     loop {}
 }
 
-pub fn scheduler() -> ! {
-    // TODO: support other harts
-    // TODO: locks around each process
-
-    if get_hartid() == 0 {
-        let scheduler: &mut RoundRobinScheduler;
-        unsafe { scheduler = &mut SCHEDULER };
-
-        scheduler.scheduler();
-    }
-
-    loop {}
-}
-
 #[derive(Copy, Clone, Debug)]
 enum ProcessCreationError {
     OutOfSlots,
@@ -78,7 +80,7 @@ enum ProcessCreationError {
 // TODO: priorities?
 const MAX_PROCESSES: usize = 4;
 struct RoundRobinScheduler {
-    processes: [Option<Process>; MAX_PROCESSES],
+    processes: [Option<Spinlock<Process>>; MAX_PROCESSES],
 }
 impl RoundRobinScheduler {
     pub const fn new() -> RoundRobinScheduler {
@@ -91,7 +93,7 @@ impl RoundRobinScheduler {
         // TODO: lock?
         for i in 0..MAX_PROCESSES {
             if self.processes[i].is_none() {
-                self.processes[i] = Some(process);
+                self.processes[i] = Some(Spinlock::new(process));
                 return Ok(());
             }
         }
@@ -99,31 +101,41 @@ impl RoundRobinScheduler {
     }
 
     fn scheduler(&mut self) -> ! {
+        let hartid = get_hartid();
         loop {
             trap::interrupts_on();
 
             for maybe_process in &mut self.processes {
                 match maybe_process {
                     None => continue,
-                    Some(ref mut process) => {
+                    Some(ref mut locked_process) => {
+                        // will auto-lock upon exit of this scope, aka when continuing the loop
+                        let mut process_guard = locked_process.lock();
+                        let process = process_guard.deref_mut(); // `*process_guard` tries to copy the process itself for some reason, not a give reference
+
                         // TODO: lock
                         if process.status != ProcessStatus::Runnable {
                             continue;
                         }
 
-                        // println!("running pid={}", process.pid);
+                        println!("[hart {}] running pid={}", hartid, process.pid);
 
                         process.status = ProcessStatus::Running;
+                        // process is borrowed mutably, but this is okay because
+                        // `run_process_for_slice` will store it temporarily, and unset it before returning here
                         trap::run_process_for_slice(process);
 
                         if let ProcessStatus::Dead(cause) = process.status {
                             match cause {
                                 ProcessTerminationCause::Exit(code) => println!(
-                                    "process pid={} exited with code {}",
-                                    process.pid, code
+                                    "[hart {}] process pid={} exited with code {}",
+                                    hartid, process.pid, code
                                 ),
                                 ProcessTerminationCause::Fault(exc) => {
-                                    println!("process pid={} terminated for {:?}", process.pid, exc)
+                                    println!(
+                                        "[hart {}] process pid={} terminated for {:?}",
+                                        hartid, process.pid, exc
+                                    )
                                 }
                             }
                         }
@@ -182,6 +194,13 @@ impl Process {
     #[inline]
     pub fn kernel_thread_context_mut(&mut self) -> &mut ThreadContext {
         &mut self.kernel_thread_context
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // TODO
+        println!("dropped process pid={}", self.pid);
     }
 }
 

@@ -174,7 +174,7 @@ pub fn switch_to_main_kernel_thread() {
         println!("switch to main interruptable");
         loop {}
     }
-    if hart_int_status().num_pauses > 0 {
+    if hart_int_status().num_pauses > 1 {
         println!("cannot hold process kernel thread locks across switches to main thread");
         loop {}
     }
