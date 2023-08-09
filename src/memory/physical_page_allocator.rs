@@ -1,9 +1,10 @@
-//! Physical memory allocator
+//! Physical memory page allocator
 
+use core::slice;
+
+use super::linked_list_allocator::LinkedListAllocator;
 use super::PAGE_SIZE;
 use super::{PhysicalAddress, PPN};
-use crate::spinlock::Spinlock;
-use core::ptr;
 
 #[derive(Copy, Clone, Debug)]
 pub enum AllocationError {
@@ -15,15 +16,9 @@ pub struct PhysicalPageAllocator {
     /// Range of physical memory that this allocator can exercise control over and give pages from
     pub base_addr: PhysicalAddress,
     pub end_addr: PhysicalAddress,
-    /// Track which pages are free, using a linked list.
-    ///
-    /// Heap memory is divided into equally-sized pages. The allocator keeps track of free pages by
-    /// reinterpreting page memory as free list entry, thereby reducing the memory necessary to maintain this structure.
-    /// Since a page can only be in free list if it's unused, it's fine to interpret that memory some other way.
-    /// Thus, the only footprint of FreeList are its capacity field and its `head` pointer
-    ///
-    /// We don't want multiple kernel harts to be allocating pages simultaneously so it's wrapped inside a lock
-    freelist: Spinlock<FreeList>,
+
+    /// Page allocator is just a wrapper over a linked list allocator of arbitrarily-sized chunks
+    inner_allocator: LinkedListAllocator,
 }
 impl PhysicalPageAllocator {
     /// Initializes an empty allocator. You should call `init` before actually using it
@@ -31,7 +26,7 @@ impl PhysicalPageAllocator {
         PhysicalPageAllocator {
             base_addr: PhysicalAddress::new(0),
             end_addr: PhysicalAddress::new(0),
-            freelist: Spinlock::new(FreeList::new()),
+            inner_allocator: LinkedListAllocator::empty(),
         }
     }
 
@@ -56,16 +51,7 @@ impl PhysicalPageAllocator {
 
         self.base_addr = heap_start;
         self.end_addr = heap_end;
-
-        let first_page_ptr = self.first_page_ptr();
-        let all_pages = (0..self.num_pages()).map(|page_idx| {
-            return unsafe { first_page_ptr.add(page_idx).cast::<u8>() };
-        });
-
-        for page_start_ptr in all_pages {
-            let page = PhysicalPage::from_memory_start_ptr(page_start_ptr);
-            self.free_page(page);
-        }
+        self.inner_allocator.init(heap_start, heap_end);
 
         Ok(())
     }
@@ -93,31 +79,23 @@ impl PhysicalPageAllocator {
     }
 
     /// Free a page indentified at passed reference. This reference is normally obtained from `alloc`.
-    // TODO: change signature to accept ownership over a page instead of borrowing
     pub fn free_page(&mut self, mut page: PhysicalPage) {
         if self.is_page_within_allocator_bounds(&mut page) {
             panic!("cannot free a page outside of physical memory bounds");
         }
 
-        page.fill_with_junk(1);
-
-        let mut freelist = self.freelist.lock();
-
-        let fl_entry_ref = page.as_freelist_entry_ref();
-        freelist.prepend(fl_entry_ref);
+        self.inner_allocator.free(page.to_mem_slice());
     }
 
     /// Allocate a new 4096-byte page
     pub fn alloc_page(&mut self) -> Result<PhysicalPage, AllocationError> {
-        let mut freelist = self.freelist.lock();
-
-        let alloc_result = match freelist.pop_head() {
-            Some(fl_entry) => {
-                let mut page = fl_entry.as_physical_page();
+        let alloc_result = match self.inner_allocator.alloc(PAGE_SIZE) {
+            Ok(mem_slice) => {
+                let mut page = PhysicalPage::from_memory_slice(mem_slice);
                 page.fill_with_junk(5);
                 Ok(page)
             }
-            None => Err(AllocationError::NoMoreMemory),
+            Err(_) => Err(AllocationError::NoMoreMemory),
         };
 
         alloc_result
@@ -126,72 +104,13 @@ impl PhysicalPageAllocator {
     /// Get number of available pages
     #[inline]
     pub fn available_count(&self) -> usize {
-        self.freelist.lock().len
+        self.inner_allocator.get_free_byte_count() / PAGE_SIZE
     }
 
     /// Get number of allocated pages
     #[inline]
     pub fn allocated_count(&self) -> usize {
         self.num_pages() - self.available_count()
-    }
-}
-
-struct FreeList {
-    len: usize,
-    head: *mut FreeListEntry,
-}
-impl FreeList {
-    /// Construct an empty list
-    pub const fn new() -> FreeList {
-        FreeList {
-            len: 0,
-            head: ptr::null_mut(),
-        }
-    }
-
-    /// Checks if the list is empty, as indicated by the potentially-null head pointer
-    fn is_empty(&self) -> bool {
-        self.head.is_null()
-    }
-
-    /// Adds `entry` to the front of free list, sets `entry.next` to previous `head`
-    fn prepend(&mut self, entry: &mut FreeListEntry) {
-        self.len += 1;
-        entry.next = self.head;
-        self.head = entry.as_ptr_mut();
-    }
-
-    /// moves `head` to `head.next`, returns `Some(prevHead)`
-    /// or `None` if the list was empty
-    /// used when allocating pages from the free list
-    fn pop_head(&mut self) -> Option<&mut FreeListEntry> {
-        if self.is_empty() {
-            return None;
-        }
-
-        self.len -= 1;
-        let old_head = unsafe { self.head.as_mut() }.unwrap();
-        self.head = old_head.next;
-
-        return Some(old_head);
-    }
-}
-
-struct FreeListEntry {
-    next: *mut Self,
-}
-impl FreeListEntry {
-    fn as_ptr_mut(&mut self) -> *mut Self {
-        self as *mut Self
-    }
-
-    /// Grabs a reference to the next item
-    fn next_entry(&mut self) -> Option<&mut Self> {
-        unsafe { self.next.as_mut() }
-    }
-
-    fn as_physical_page(&mut self) -> PhysicalPage {
-        PhysicalPage::from_memory_start_ptr(self.as_ptr_mut().cast::<u8>())
     }
 }
 
@@ -208,6 +127,16 @@ impl PhysicalPage {
         PhysicalPage {
             mem_ptr: ptr.cast::<RawPage>(),
         }
+    }
+
+    fn from_memory_slice(mem_slice: &mut [u8]) -> PhysicalPage {
+        PhysicalPage {
+            mem_ptr: mem_slice.as_mut_ptr().cast::<RawPage>(),
+        }
+    }
+
+    fn to_mem_slice(&mut self) -> &mut [u8] {
+        unsafe { slice::from_raw_parts_mut(self.mem_ptr.cast::<u8>(), PAGE_SIZE) }
     }
 
     /// Fill each byte of the page with the passed-in junk value
@@ -244,15 +173,5 @@ impl PhysicalPage {
 
     pub fn ppn(&self) -> PPN {
         self.addr().ppn()
-    }
-
-    /// Returns a pointer to the start of the page cast to FreeListEntry
-    fn as_freelist_entry_ptr(&mut self) -> *mut FreeListEntry {
-        self.ptr_start().cast::<FreeListEntry>()
-    }
-
-    /// Returns FreeListEntry beginning at start of the page
-    fn as_freelist_entry_ref(&mut self) -> &mut FreeListEntry {
-        unsafe { self.as_freelist_entry_ptr().as_mut().unwrap() }
     }
 }
