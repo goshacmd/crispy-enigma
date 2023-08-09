@@ -35,6 +35,7 @@ mod plic;
 mod process;
 mod riscv;
 mod spinlock;
+mod syscall;
 mod trap;
 mod uart;
 

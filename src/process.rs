@@ -32,12 +32,7 @@ pub fn scheduler() -> ! {
         loop {
             trap::interrupts_on();
 
-            println!("running pid=1 for slice");
             trap::run_process_for_slice(&mut proc);
-            println!(
-                "ran slice pid=1; back on main thread! a1={}",
-                proc.trapframe().a1
-            );
         }
     }
 
@@ -86,12 +81,24 @@ mod loader {
     use crate::memory::{PhysicalAddress, PAGE_SIZE};
     use core::arch::asm;
 
+    macro_rules! syscall_print {
+        ($x:expr) => {
+            unsafe { asm!("li a7, 1", "ecall", in("a0") $x); }
+        };
+    }
+
     const TEST_PROGRAM_SIZE: usize = PAGE_SIZE;
     extern "C" fn test_program() {
         unsafe {
             asm!("li a1, 5");
+            let mut x = 5;
             loop {
                 asm!("addi a1, a1, 1");
+                x += 1;
+
+                if x % 100000000 == 0 {
+                    syscall_print!(x);
+                }
             }
         }
     }

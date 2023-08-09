@@ -12,6 +12,7 @@ use crate::riscv::{
     s_csr::{self, STrap},
 };
 use crate::spinlock::Spinlock;
+use crate::syscall::handle_syscall;
 
 pub fn init() {}
 
@@ -357,10 +358,20 @@ extern "C" fn s_user_trap_handler() -> ! {
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),
         },
-        STrap::Exception(exc) => {
-            // TODO: handle exceptions in kernel and user code differently
-            panic!("user exception occurred: {:?}", exc)
-        }
+        STrap::Exception(exc) => match exc {
+            s_csr::Exception::UserEnvCall => {
+                // pc points at `ecall` instruction, but we want to return to the next instruction
+                tf.pc += 4;
+
+                // TODO: interrupts on?
+
+                handle_syscall(tf);
+            }
+            _ => {
+                // TODO: handle exceptions in kernel and user code differently
+                panic!("user exception occurred: {:?}", exc)
+            }
+        },
     }
 
     // go back to user program
