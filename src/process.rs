@@ -6,16 +6,13 @@ use crate::trap::{self, switch_to_main_kernel_thread};
 
 // WIP
 
-// TODO: exit syscall + exit handling
 // TODO: kill processes on exceptions (& log?)
-// TODO: console syscall?
 // TODO: clean up memory if any stage of process creation fails
 
-// TODO: queue
 static mut SCHEDULER: RoundRobinScheduler = RoundRobinScheduler::new();
 
 pub fn init() {
-    let mut scheduler: &mut RoundRobinScheduler;
+    let scheduler: &mut RoundRobinScheduler;
     unsafe { scheduler = &mut SCHEDULER };
 
     let (test_program_addr1, test_program_size1) = loader::load_test_program1();
@@ -38,7 +35,7 @@ pub fn yield_to_scheduler(current_process: &mut Process) {
 pub fn exit(current_process: &mut Process, exit_code: usize) -> ! {
     // TODO: clear hart's current process
     // TODO: clean up?
-    current_process.status = ProcessStatus::Dead;
+    current_process.status = ProcessStatus::Dead(exit_code);
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
     switch_to_main_kernel_thread(current_process);
     // will never return
@@ -51,8 +48,7 @@ pub fn scheduler() -> ! {
     // TODO: locks around each process
 
     if get_hartid() == 0 {
-        // TODO proper scheduler
-        let mut scheduler: &mut RoundRobinScheduler;
+        let scheduler: &mut RoundRobinScheduler;
         unsafe { scheduler = &mut SCHEDULER };
 
         scheduler.scheduler();
@@ -69,6 +65,7 @@ enum ProcessCreationError {
 // TODO: support multiple processes
 // TODO: support multiple harts
 // TODO: locks around each process so that process picking & updating is synchronized
+// TODO: queue (might be better to implement with kernel heap so that max process limit can be avoided)
 const MAX_PROCESSES: usize = 4;
 struct RoundRobinScheduler {
     processes: [Option<Process>; MAX_PROCESSES],
@@ -109,7 +106,7 @@ impl RoundRobinScheduler {
                         process.status = ProcessStatus::Running;
                         trap::run_process_for_slice(process);
 
-                        if process.status == ProcessStatus::Dead {
+                        if let ProcessStatus::Dead(_) = process.status {
                             println!("pid={} exited", process.pid);
                         }
                     }
@@ -123,7 +120,7 @@ impl RoundRobinScheduler {
 pub enum ProcessStatus {
     Runnable,
     Running,
-    Dead,
+    Dead(usize), // exit code
 }
 
 static mut NEXT_PID: AtomicU64 = AtomicU64::new(1);
@@ -173,17 +170,16 @@ fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process
 
 mod loader {
     use crate::memory::{PhysicalAddress, PAGE_SIZE};
-    use core::arch::asm;
 
     macro_rules! syscall_print {
         ($x:expr) => {
-            unsafe { asm!("li a7, 1", "ecall", in("a0") $x); }
+            asm!("li a7, 1", "ecall", in("a0") $x);
         };
     }
 
     macro_rules! syscall_exit {
         ($x:expr) => {
-            unsafe { asm!("li a7, 9", "ecall", in("a0") $x); }
+            asm!("li a7, 9", "ecall", in("a0") $x);
         };
     }
 

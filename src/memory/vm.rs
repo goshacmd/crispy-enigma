@@ -217,7 +217,7 @@ impl ProcessVirtualMemory {
             )
             .expect("could not map process's kernel thread stack page");
 
-        let mut memory = ProcessVirtualMemory {
+        let memory = ProcessVirtualMemory {
             page_table: page_table,
             code_phys_page,
             trapframe_phys_page,
@@ -465,15 +465,15 @@ impl RootPageTable {
     }
 
     /// Free the physical page that this entry points to
-    fn invalidate_and_free_pointed_to_physical_page(entry: &mut PageTableEntry) {
-        // TODO: freeing pages containing page tables vs pages containing data should probably go through different flows, or otherwise reflect ownership better
-        phys::free(
-            entry
-                .pointed_to_physical_page()
-                .expect("cannot free pointed physical page of an invalid page table entry"),
-        );
-        entry.set_valid(false);
-    }
+    // fn invalidate_and_free_pointed_to_physical_page(entry: &mut PageTableEntry) {
+    //     // TODO: freeing pages containing page tables vs pages containing data should probably go through different flows, or otherwise reflect ownership better
+    //     phys::free(
+    //         entry
+    //             .pointed_to_physical_page()
+    //             .expect("cannot free pointed physical page of an invalid page table entry"),
+    //     );
+    //     entry.set_valid(false);
+    // }
 
     /// Init `n`th entry as an entry pointing to a data page (leaf entry).
     /// Does not allocate the data page, instead it expects to receive the allocated page reference (PPN) as an argument

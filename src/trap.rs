@@ -659,7 +659,6 @@ pub fn switch_to_user_mode() -> ! {
     // return to user mode with interrupts enabled
     s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
 
-    let pid = proc.pid;
     let kernel_sp = proc.memory.kernel_stack_start_virt_addr();
     let trapframe = proc.trapframe_mut();
 

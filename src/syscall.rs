@@ -1,4 +1,4 @@
-use crate::process::{exit, Process, ProcessStatus};
+use crate::process::{exit, Process};
 
 type SyscallHandler = fn(process: &mut Process) -> usize;
 
