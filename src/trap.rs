@@ -241,7 +241,6 @@ impl HartExec {
     }
 }
 
-#[inline]
 /// When process kernel thread returns, execution will resume from this point
 pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
     if interrupts_enabled() {
@@ -266,7 +265,6 @@ pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
     hart_int_status().prev_interrupts_enabled = prev_interrupts_enabled;
 }
 
-#[inline]
 /// When main kernel thread returns, execution will resume from this point
 pub fn switch_to_kernel_thread(proc: &mut process::Process) {
     s_csr::set_satp(s_csr::Satp::new(
@@ -383,6 +381,16 @@ fn addr_of_asm_kernel_interrupt_handler() -> u64 {
 #[inline]
 fn addr_of_asm_user_interrupt_handler() -> u64 {
     _supervisor_user_interrupt_handler as *const u64 as u64
+}
+
+// when switching from user process to kernel (via interrupts), we should restore `gp` register
+// it does not change across kernel threads so it doesn't make sense to save it in trapframe or hart context structures
+macro_rules! restore_gp {
+    () => {
+        r#"
+            la gp, __global_pointer$
+        "#
+    };
 }
 
 // TODO: save floating point registers, too?
@@ -575,6 +583,7 @@ global_asm!(
 .global _supervisor_kernel_interrupt_handler
 .align 4
 _supervisor_kernel_interrupt_handler:",
+    restore_gp!(),
     save_registers_on_stack!(),
     "
     # call Rust handler
@@ -598,6 +607,7 @@ _supervisor_user_interrupt_handler:
 ",
     load_trapframe_addr_into_a0!(),
     save_user_registers_in_trapframe!(),
+    restore_gp!(),
     "
     call s_user_trap_handler
     # s_user_trap_handler should never return but if it does, this will just loop forever
