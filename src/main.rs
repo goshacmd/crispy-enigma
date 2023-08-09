@@ -27,6 +27,7 @@ macro_rules! println
 }
 
 mod console;
+mod context_switch;
 mod kernel;
 mod machine_entry;
 mod memory;

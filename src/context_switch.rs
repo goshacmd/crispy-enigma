@@ -1,0 +1,361 @@
+//! Utilities to context-switch between different threads as well as between user and supervisor modes
+
+use core::arch::global_asm;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+/// Describes the registers that are preserved when switching between threads.
+/// E.g. between main kernel thread and kernel thread in user process
+pub struct ThreadContext {
+    pub ra: usize, // 0
+    pub sp: usize, // 8
+
+    pub s0: usize,  // 16
+    pub s1: usize,  // 24
+    pub s2: usize,  // 32
+    pub s3: usize,  // 40
+    pub s4: usize,  // 48
+    pub s5: usize,  // 56
+    pub s6: usize,  // 64
+    pub s7: usize,  // 72
+    pub s8: usize,  // 80
+    pub s9: usize,  // 88
+    pub s10: usize, // 96
+    pub s11: usize, // 108
+}
+impl ThreadContext {
+    pub const fn empty() -> ThreadContext {
+        ThreadContext {
+            ra: 0,
+            sp: 0,
+            s0: 0,
+            s1: 0,
+            s2: 0,
+            s3: 0,
+            s4: 0,
+            s5: 0,
+            s6: 0,
+            s7: 0,
+            s8: 0,
+            s9: 0,
+            s10: 0,
+            s11: 0,
+        }
+    }
+}
+
+/// Describes the registers of user process are preserved & restored when switching between user process and kernel
+#[repr(C)]
+#[derive(Debug)]
+pub struct Trapframe {
+    pub ra: usize,  // 0
+    pub sp: usize,  // 8
+    pub gp: usize,  // 16
+    pub tp: usize,  // 24
+    pub t0: usize,  // 32
+    pub t1: usize,  // 40
+    pub t2: usize,  // 48
+    pub s0: usize,  // 56
+    pub s1: usize,  // 64
+    pub a0: usize,  // 72
+    pub a1: usize,  // 80
+    pub a2: usize,  // 88
+    pub a3: usize,  // 96
+    pub a4: usize,  // 104
+    pub a5: usize,  // 112
+    pub a6: usize,  // 120
+    pub a7: usize,  // 128
+    pub s2: usize,  // 136
+    pub s3: usize,  // 144
+    pub s4: usize,  // 152
+    pub s5: usize,  // 160
+    pub s6: usize,  // 168
+    pub s7: usize,  // 176
+    pub s8: usize,  // 184
+    pub s9: usize,  // 192
+    pub s10: usize, // 200
+    pub s11: usize, // 208
+    pub t3: usize,  // 216
+    pub t4: usize,  // 224
+    pub t5: usize,  // 232
+    pub t6: usize,  // 240
+
+    pub pc: usize,            // 248
+    pub kernel_sp: usize,     // 256
+    pub kernel_hartid: usize, // 264
+}
+
+#[inline]
+pub unsafe fn switch_hart_thread_context(old: &mut ThreadContext, new: &mut ThreadContext) {
+    unsafe { _switch_hart_thread_context(old, new) };
+}
+
+// performs context switch between kernel threads (usually between main thread of a hart & a kernel thread of a user process)
+// swaps `ra`, `sp`, and `s0`-`s11`; `gp` does not need to be saved since threads of the same program share it
+// a0 - old
+// a1 - new
+global_asm!(
+    "
+.global _switch_hart_thread_context
+_switch_hart_thread_context:
+    sd ra, 0(a0)
+    sd sp, 8(a0)
+    sd s0, 16(a0)
+    sd s1, 24(a0)
+    sd s2, 32(a0)
+    sd s3, 40(a0)
+    sd s4, 48(a0)
+    sd s5, 56(a0)
+    sd s6, 64(a0)
+    sd s7, 72(a0)
+    sd s8, 80(a0)
+    sd s9, 88(a0)
+    sd s10, 96(a0)
+    sd s11, 104(a0)
+
+    ld ra, 0(a1)
+    ld sp, 8(a1)
+    ld s0, 16(a1)
+    ld s1, 24(a1)
+    ld s2, 32(a1)
+    ld s3, 40(a1)
+    ld s4, 48(a1)
+    ld s5, 56(a1)
+    ld s6, 64(a1)
+    ld s7, 72(a1)
+    ld s8, 80(a1)
+    ld s9, 88(a1)
+    ld s10, 96(a1)
+    ld s11, 104(a1)
+
+    ret
+"
+);
+extern "C" {
+    fn _switch_hart_thread_context(old: *mut ThreadContext, new: *mut ThreadContext);
+}
+
+// when switching from user process to kernel (via interrupts), we should restore `gp` register
+// it does not change across kernel threads so it doesn't make sense to save it in trapframe or hart context structures
+macro_rules! restore_kernel_gp {
+    () => {
+        r#"
+            la gp, __global_pointer$
+        "#
+    };
+}
+
+// TODO: save floating point registers, too?
+
+macro_rules! save_registers_on_stack {
+    () => {
+        r#"
+            # make room on stack for registers
+            addi sp, sp, -256
+
+            # save the registers
+            sd ra, 0(sp)
+            sd sp, 8(sp)
+            sd gp, 16(gp)
+            sd tp, 24(sp)
+            sd t0, 32(sp)
+            sd t1, 40(sp)
+            sd t2, 48(sp)
+            sd s0, 56(sp)
+            sd s1, 64(sp)
+            sd a0, 72(sp)
+            sd a1, 80(sp)
+            sd a2, 88(sp)
+            sd a3, 96(sp)
+            sd a4, 104(sp)
+            sd a5, 112(sp)
+            sd a6, 120(sp)
+            sd a7, 128(sp)
+            sd s2, 136(sp)
+            sd s3, 144(sp)
+            sd s4, 152(sp)
+            sd s5, 160(sp)
+            sd s6, 168(sp)
+            sd s7, 176(sp)
+            sd s8, 184(sp)
+            sd s9, 192(sp)
+            sd s10, 200(sp)
+            sd s11, 208(sp)
+            sd t3, 216(sp)
+            sd t4, 224(sp)
+            sd t5, 232(sp)
+            sd t6, 240(sp)
+        "#
+    };
+}
+
+macro_rules! restore_registers_from_stack {
+    () => {
+        r#"
+            # restore registers
+            ld ra, 0(sp)
+            ld sp, 8(sp)
+            ld gp, 16(gp)
+            # skip restoring tp since it contains hartid
+            ld t0, 32(sp)
+            ld t1, 40(sp)
+            ld t2, 48(sp)
+            ld s0, 56(sp)
+            ld s1, 64(sp)
+            ld a0, 72(sp)
+            ld a1, 80(sp)
+            ld a2, 88(sp)
+            ld a3, 96(sp)
+            ld a4, 104(sp)
+            ld a5, 112(sp)
+            ld a6, 120(sp)
+            ld a7, 128(sp)
+            ld s2, 136(sp)
+            ld s3, 144(sp)
+            ld s4, 152(sp)
+            ld s5, 160(sp)
+            ld s6, 168(sp)
+            ld s7, 176(sp)
+            ld s8, 184(sp)
+            ld s9, 192(sp)
+            ld s10, 200(sp)
+            ld s11, 208(sp)
+            ld t3, 216(sp)
+            ld t4, 224(sp)
+            ld t5, 232(sp)
+            ld t6, 240(sp)
+        
+            addi sp, sp, 256
+        "#
+    };
+}
+
+macro_rules! load_trapframe_addr_into_a0 {
+    () => {
+        // FIXME: use platform constant, somehow (procedural macro, maybe?)
+        // this number is 0x30_0000_0000 in decimal
+        r#"
+            li a0, 206158430208
+        "#
+    };
+}
+
+/// expects pointer to process trapframe as a0
+macro_rules! restore_user_registers_from_trapframe  {
+    () => {
+        r#"
+            ld ra, 0(a0)
+            ld sp, 8(a0)
+            ld gp, 16(a0)
+            ld tp, 24(a0)
+            ld t0, 32(a0)
+            ld t1, 40(a0)
+            ld t2, 48(a0)
+            ld s0, 56(a0)
+            ld s1, 64(a0)
+            ld a1, 80(a0)
+            ld a2, 88(a0)
+            ld a3, 96(a0)
+            ld a4, 104(a0)
+            ld a5, 112(a0)
+            ld a6, 120(a0)
+            ld a7, 128(a0)
+            ld s2, 136(a0)
+            ld s3, 144(a0)
+            ld s4, 152(a0)
+            ld s5, 160(a0)
+            ld s6, 168(a0)
+            ld s7, 176(a0)
+            ld s8, 184(a0)
+            ld s9, 192(a0)
+            ld s10, 200(a0)
+            ld s11, 208(a0)
+            ld t3, 216(a0)
+            ld t4, 224(a0)
+            ld t5, 232(a0)
+            ld t6, 240(a0)
+        
+            # do this last as a0 holds address to trapframe
+            ld a0, 72(a0)
+        "#
+    };
+}
+
+/// expects pointer to process trapframe as a0, and actual a0 value in sscratch
+macro_rules! save_user_registers_in_trapframe {
+    () => {
+        r#"
+            sd sp, 8(a0)
+            sd tp, 24(a0)
+
+            ld sp, 256(a0) # kernel sp
+            ld tp, 264(a0) # hartid
+
+            sd ra, 0(a0)
+            sd gp, 16(a0)
+            sd t0, 32(a0)
+            sd t1, 40(a0)
+            sd t2, 48(a0)
+            sd s0, 56(a0)
+            sd s1, 64(a0)
+            sd a1, 80(a0)
+            sd a2, 88(a0)
+            sd a3, 96(a0)
+            sd a4, 104(a0)
+            sd a5, 112(a0)
+            sd a6, 120(a0)
+            sd a7, 128(a0)
+            sd s2, 136(a0)
+            sd s3, 144(a0)
+            sd s4, 152(a0)
+            sd s5, 160(a0)
+            sd s6, 168(a0)
+            sd s7, 176(a0)
+            sd s8, 184(a0)
+            sd s9, 192(a0)
+            sd s10, 200(a0)
+            sd s11, 208(a0)
+            sd t3, 216(a0)
+            sd t4, 224(a0)
+            sd t5, 232(a0)
+            sd t6, 240(a0)
+
+            # save a0
+            csrr t0, sscratch
+            sd t0, 72(a0) # a0
+        "#
+    };
+}
+
+// call this when switching from user mode to supervisor mode (most likely in an interrupt handler)
+macro_rules! user_to_supervisor_switch {
+    () => {
+        concat!(
+            r#"
+                # save a0 as we'll now put trapframe addr into it
+                csrw sscratch, a0
+            "#,
+            load_trapframe_addr_into_a0!(),
+            save_user_registers_in_trapframe!(),
+            restore_kernel_gp!(),
+        )
+    };
+}
+
+// call this when switching to user mode - this will also sret so you need to make sure to set `sepc` and others
+macro_rules! supervisor_to_user_switch_and_sret {
+    () => {
+        concat!(
+            load_trapframe_addr_into_a0!(),
+            restore_user_registers_from_trapframe!(),
+            "sret"
+        )
+    };
+}
+
+pub(crate) use {
+    load_trapframe_addr_into_a0, restore_kernel_gp, restore_registers_from_stack,
+    restore_user_registers_from_trapframe, save_registers_on_stack,
+    save_user_registers_in_trapframe, supervisor_to_user_switch_and_sret,
+    user_to_supervisor_switch,
+};

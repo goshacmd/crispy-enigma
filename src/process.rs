@@ -1,5 +1,6 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use crate::context_switch::{ThreadContext, Trapframe};
 use crate::kernel::get_hartid;
 use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::trap::{self, switch_to_main_kernel_thread};
@@ -133,16 +134,16 @@ pub struct Process {
     pub pid: u64,
     pub status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
-    kernel_thread_context: trap::HartContext,
+    kernel_thread_context: ThreadContext,
 }
 impl Process {
     #[inline]
-    pub fn trapframe(&self) -> &trap::Trapframe {
+    pub fn trapframe(&self) -> &Trapframe {
         self.memory.trapframe()
     }
 
     #[inline]
-    pub fn trapframe_mut(&mut self) -> &mut trap::Trapframe {
+    pub fn trapframe_mut(&mut self) -> &mut Trapframe {
         self.memory.trapframe_mut()
     }
 
@@ -157,7 +158,7 @@ impl Process {
     }
 
     #[inline]
-    pub fn kernel_thread_context_mut(&mut self) -> &mut trap::HartContext {
+    pub fn kernel_thread_context_mut(&mut self) -> &mut ThreadContext {
         &mut self.kernel_thread_context
     }
 }
@@ -167,7 +168,7 @@ fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process
         vm::ProcessVirtualMemory::init().expect("could not allocate memory for the process");
     memory.load_program_code(program_addr, program_size); // FIXME
 
-    let mut kernel_thread_context = trap::HartContext::empty();
+    let mut kernel_thread_context = ThreadContext::empty();
     kernel_thread_context.ra = trap::switch_to_user_mode as usize;
     kernel_thread_context.sp = memory.kernel_stack_start_virt_addr()._as_usize();
 
