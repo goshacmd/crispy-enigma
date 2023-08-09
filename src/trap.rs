@@ -167,7 +167,9 @@ impl HartExecution {
 }
 
 /// When process kernel thread returns, execution will resume from this point
-pub fn switch_to_main_kernel_thread(proc: &mut process::Process) {
+pub fn switch_to_main_kernel_thread() {
+    let proc = get_current_process();
+
     if interrupts_enabled() {
         println!("switch to main interruptable");
         loop {}
@@ -215,7 +217,7 @@ extern "C" fn s_user_trap_handler() -> ! {
     activate_kernel_interrupt_handler();
 
     let hart_exec = get_current_hart_exec();
-    let proc = unsafe { hart_exec.current_process.unwrap().as_mut() }.unwrap();
+    let proc = get_current_process();
     // Save user program counter
     let tf = proc.trapframe_mut();
     tf.pc = s_csr::sepc() as usize;
@@ -259,11 +261,40 @@ fn clock_interrupt() {
     *ticks = 1;
 }
 
+#[inline]
+pub fn get_maybe_current_process() -> Option<*mut process::Process> {
+    unsafe { get_current_hart_exec().current_process }
+}
+
+#[inline]
+/// Panics if no current process
+pub fn get_current_process<'a>() -> &'a mut process::Process {
+    unsafe {
+        get_maybe_current_process()
+            .expect("no current process")
+            .as_mut()
+            .unwrap()
+    }
+}
+
+#[inline]
+fn set_current_process(process: &mut process::Process) {
+    let hart_exec = get_current_hart_exec();
+    hart_exec.current_process = Some(process);
+}
+
+#[inline]
+/// Panics if no current process
+fn unset_current_process() {
+    let hart_exec = get_current_hart_exec();
+    assert!(hart_exec.current_process.is_some());
+    hart_exec.current_process = None;
+}
+
 pub fn run_process_for_slice(proc: &mut process::Process) {
     interrupts_off();
 
-    let hart_exec = get_current_hart_exec();
-    hart_exec.current_process = Some(proc);
+    set_current_process(proc);
 
     // switch to process page table
     vm::activate_process_page_table(proc);
@@ -271,20 +302,14 @@ pub fn run_process_for_slice(proc: &mut process::Process) {
     switch_to_kernel_thread(proc); // will return when kernel thread yields
 
     // once returned to main thread:
-    hart_exec.current_process = None;
+    unset_current_process();
     vm::activate_kernel_page_table();
 }
 
 pub fn switch_to_user_mode() -> ! {
     interrupts_off();
 
-    let proc = unsafe {
-        get_current_hart_exec()
-            .current_process
-            .unwrap()
-            .as_mut()
-            .unwrap()
-    };
+    let proc = get_current_process();
 
     // while in user mode, use a different interrupt handler
     let handler_addr = addr_of_asm_user_interrupt_handler();

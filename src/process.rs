@@ -30,14 +30,14 @@ pub fn init() {
 
 pub fn yield_to_scheduler(current_process: &mut Process) {
     current_process.status = ProcessStatus::Runnable;
-    switch_to_main_kernel_thread(current_process);
+    switch_to_main_kernel_thread();
 }
 
 pub fn exit(current_process: &mut Process, exit_code: usize) -> ! {
     // TODO: clean up process memory
     current_process.status = ProcessStatus::Dead(ProcessTerminationCause::Exit(exit_code));
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread(current_process);
+    switch_to_main_kernel_thread();
     // will never return
     println!("zombie");
     loop {}
@@ -47,7 +47,7 @@ pub fn fault(current_process: &mut Process, exception: CPUException) -> ! {
     // TODO: clean up process memory
     current_process.status = ProcessStatus::Dead(ProcessTerminationCause::Fault(exception));
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread(current_process);
+    switch_to_main_kernel_thread();
     println!("zombie");
     loop {}
 }
