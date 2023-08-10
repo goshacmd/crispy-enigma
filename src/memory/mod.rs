@@ -1,5 +1,4 @@
 mod address;
-pub mod linked_list_allocator;
 mod paging;
 pub mod phys;
 mod physical_page_allocator;

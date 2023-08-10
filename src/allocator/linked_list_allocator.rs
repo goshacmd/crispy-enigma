@@ -1,15 +1,19 @@
-use core::alloc::Layout;
+use core::alloc::{GlobalAlloc, Layout};
 use core::mem::{align_of, size_of};
 use core::ptr;
 use core::slice;
 
-use super::PhysicalAddress;
+use crate::memory::PhysicalAddress;
+use crate::spinlock::Spinlock;
+
+use super::locked_heap_allocator::InitableAllocator;
 
 #[derive(Copy, Clone, Debug)]
 pub enum AllocationError {
     NotEnoughMemory,
 }
 
+// TODO: refactor this?
 // TODO: allow allocating with a specified alignment (requried to be able to use as global allocator in rust)
 // TODO: attempt to defragment on failed allocation?
 // might be easier if the linked list is sorted
@@ -42,7 +46,7 @@ impl LinkedListAllocator {
         let entry_start_ptr = self.base_addr.as_byte_ptr_mut();
         let size = self.end_addr - self.base_addr;
         let chunk = unsafe { slice::from_raw_parts_mut(entry_start_ptr, size) };
-        self.free(chunk, unsafe { Layout::from_size_align_unchecked(size, 0) });
+        self.free_chunk(chunk, unsafe { Layout::from_size_align_unchecked(size, 0) });
     }
 
     pub fn get_free_byte_count(&self) -> usize {
@@ -50,7 +54,7 @@ impl LinkedListAllocator {
     }
 
     /// Request some memory
-    pub fn alloc(&mut self, layout: Layout) -> Result<&mut [u8], AllocationError> {
+    pub fn alloc_chunk(&mut self, layout: Layout) -> Result<&mut [u8], AllocationError> {
         let aligned_layout = align_layout(layout);
 
         if let Some(entry_ptr) = self
@@ -73,7 +77,7 @@ impl LinkedListAllocator {
     /// Frees a previously allocated chunk of memory and puts it back on the free list.
     /// The passed in chunk must have been previously allocated using `alloc`.
     /// (The only exception is when allocator initializes and adds all heap memory to free list.)
-    pub fn free(&mut self, chunk: &mut [u8], layout: Layout) {
+    pub fn free_chunk(&mut self, chunk: &mut [u8], layout: Layout) {
         let aligned_layout = align_layout(layout);
 
         // fill with junk
@@ -83,6 +87,25 @@ impl LinkedListAllocator {
 
         self.freelist
             .push(chunk.as_mut_ptr(), aligned_layout.size());
+    }
+}
+
+impl InitableAllocator for LinkedListAllocator {
+    fn init(&mut self, heap_start: PhysicalAddress, heap_end: PhysicalAddress) {
+        self.init(heap_start, heap_end)
+    }
+}
+
+unsafe impl GlobalAlloc for Spinlock<LinkedListAllocator> {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let mut alloc = self.lock();
+        let slice = alloc.alloc_chunk(layout).expect("could not allocate");
+        slice.as_mut_ptr()
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        let slice = slice::from_raw_parts_mut(ptr, layout.size());
+        self.lock().free_chunk(slice, layout)
     }
 }
 

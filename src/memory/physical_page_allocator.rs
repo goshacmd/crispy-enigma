@@ -3,9 +3,9 @@
 use core::alloc::Layout;
 use core::slice;
 
-use super::linked_list_allocator::LinkedListAllocator;
 use super::PAGE_SIZE;
 use super::{PhysicalAddress, PPN};
+use crate::allocator::LinkedListAllocator;
 use crate::spinlock::Spinlock;
 
 #[derive(Copy, Clone, Debug)]
@@ -78,7 +78,7 @@ impl PhysicalPageAllocator {
     /// Checks if the passed in page is within the [start; end] bounds of this allocator
     fn is_page_within_allocator_bounds(&self, page: &mut PhysicalPage) -> bool {
         page.ptr_start().cast::<u8>() < self.base_addr.as_byte_ptr_mut()
-            || page.ptr_end().cast::<u8>() > self.end_addr.as_byte_ptr_mut()
+            || page.ptr_end_excl().cast::<u8>() > self.end_addr.as_byte_ptr_mut()
     }
 
     /// Free a page indentified at passed reference. This reference is normally obtained from `alloc`.
@@ -90,14 +90,14 @@ impl PhysicalPageAllocator {
         let layout = unsafe { Layout::from_size_align_unchecked(1 * PAGE_SIZE, PAGE_SIZE) };
         self.inner_allocator
             .lock()
-            .free(page.to_mem_slice(), layout);
+            .free_chunk(page.to_mem_slice(), layout);
     }
 
     /// Allocate a new 4096-byte page
     pub fn alloc_page(&mut self) -> Result<PhysicalPage, AllocationError> {
         // TODO: maybe shortcut implementation by calling `alloc_consecutive` with count=1
         let layout = unsafe { Layout::from_size_align_unchecked(1 * PAGE_SIZE, PAGE_SIZE) };
-        let alloc_result = match self.inner_allocator.lock().alloc(layout) {
+        let alloc_result = match self.inner_allocator.lock().alloc_chunk(layout) {
             Ok(mem_slice) => {
                 let mut page = PhysicalPage::from_memory_slice(mem_slice);
                 page.fill_with_junk(5);
@@ -115,7 +115,7 @@ impl PhysicalPageAllocator {
         count: usize,
     ) -> Result<PhysicalPageBlock, AllocationError> {
         let layout = unsafe { Layout::from_size_align_unchecked(count * PAGE_SIZE, PAGE_SIZE) };
-        let alloc_result = match self.inner_allocator.lock().alloc(layout) {
+        let alloc_result = match self.inner_allocator.lock().alloc_chunk(layout) {
             Ok(mem_slice) => {
                 let mut first_page = PhysicalPage::from_memory_slice(mem_slice);
                 first_page.fill_with_junk(5); // FIXME: fill other pages in block, too
@@ -203,8 +203,12 @@ impl PhysicalPage {
         self.mem_ptr
     }
 
-    fn ptr_end(&self) -> *mut u8 {
+    fn ptr_end_incl(&self) -> *mut u8 {
         unsafe { self.ptr_start().add(1).cast::<u8>().sub(1) }
+    }
+
+    fn ptr_end_excl(&self) -> *mut u8 {
+        unsafe { self.ptr_start().add(1).cast::<u8>() }
     }
 
     pub fn as_byte_ptr_mut(&self) -> *mut u8 {
@@ -216,8 +220,12 @@ impl PhysicalPage {
         PhysicalAddress::new(self.mem_ptr as usize)
     }
 
-    pub fn end_addr(&self) -> PhysicalAddress {
-        PhysicalAddress::new(self.ptr_end() as usize)
+    pub fn end_addr_incl(&self) -> PhysicalAddress {
+        PhysicalAddress::new(self.ptr_end_incl() as usize)
+    }
+
+    pub fn end_addr_excl(&self) -> PhysicalAddress {
+        PhysicalAddress::new(self.ptr_end_excl() as usize)
     }
 
     pub fn ppn(&self) -> PPN {

@@ -30,6 +30,7 @@ mod allocator;
 mod console;
 mod context_switch;
 mod kernel;
+mod kernel_allocator;
 mod machine_entry;
 mod memory;
 mod platform;

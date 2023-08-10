@@ -6,8 +6,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 extern crate alloc;
 
-use crate::allocator;
 use crate::console;
+use crate::kernel_allocator;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
 use crate::plic;
@@ -73,7 +73,7 @@ pub extern "C" fn kmain() -> ! {
             kmem_stats.num_pages, kmem_stats.phys_start, kmem_stats.phys_end,
         );
 
-        allocator::init();
+        kernel_allocator::init();
         println!("  kernel heap initialized");
 
         memory::vm::init();
