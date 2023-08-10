@@ -34,10 +34,10 @@ pub fn scheduler() -> ! {
     // TODO: support other harts
     // TODO: locks around each process
 
-    if get_hartid() == 0 {
-        let scheduler: &mut RoundRobinScheduler;
-        unsafe { scheduler = &mut SCHEDULER };
+    let scheduler: &mut RoundRobinScheduler;
+    unsafe { scheduler = &mut SCHEDULER };
 
+    if get_hartid() == 0 {
         scheduler.scheduler();
     }
 

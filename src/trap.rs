@@ -51,6 +51,8 @@ fn hart_int_status() -> &'static mut HartInterruptsStatus {
 }
 
 #[inline]
+// FIXME: for some reason, reading sstatus (and possinly other csr's) via a function produces a different (wrong)
+// output than using an asm! block with the same instructions directly
 pub fn interrupts_enabled() -> bool {
     s_csr::sstatus().sie()
 }
