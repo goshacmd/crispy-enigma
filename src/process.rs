@@ -113,7 +113,6 @@ impl RoundRobinScheduler {
                         let mut process_guard = locked_process.lock();
                         let process = process_guard.deref_mut(); // `*process_guard` tries to copy the process itself for some reason, not a give reference
 
-                        // TODO: lock
                         if process.status != ProcessStatus::Runnable {
                             continue;
                         }

@@ -1,5 +1,6 @@
 //! Physical memory page allocator
 
+use core::alloc::Layout;
 use core::slice;
 
 use super::linked_list_allocator::LinkedListAllocator;
@@ -86,16 +87,39 @@ impl PhysicalPageAllocator {
             panic!("cannot free a page outside of physical memory bounds");
         }
 
-        self.inner_allocator.lock().free(page.to_mem_slice());
+        let layout = unsafe { Layout::from_size_align_unchecked(1 * PAGE_SIZE, PAGE_SIZE) };
+        self.inner_allocator
+            .lock()
+            .free(page.to_mem_slice(), layout);
     }
 
     /// Allocate a new 4096-byte page
     pub fn alloc_page(&mut self) -> Result<PhysicalPage, AllocationError> {
-        let alloc_result = match self.inner_allocator.lock().alloc(PAGE_SIZE) {
+        // TODO: maybe shortcut implementation by calling `alloc_consecutive` with count=1
+        let layout = unsafe { Layout::from_size_align_unchecked(1 * PAGE_SIZE, PAGE_SIZE) };
+        let alloc_result = match self.inner_allocator.lock().alloc(layout) {
             Ok(mem_slice) => {
                 let mut page = PhysicalPage::from_memory_slice(mem_slice);
                 page.fill_with_junk(5);
                 Ok(page)
+            }
+            Err(_) => Err(AllocationError::NoMoreMemory),
+        };
+
+        alloc_result
+    }
+
+    /// Allocate N consecutive 4096-byte pages
+    pub fn alloc_consecutive(
+        &mut self,
+        count: usize,
+    ) -> Result<PhysicalPageBlock, AllocationError> {
+        let layout = unsafe { Layout::from_size_align_unchecked(count * PAGE_SIZE, PAGE_SIZE) };
+        let alloc_result = match self.inner_allocator.lock().alloc(layout) {
+            Ok(mem_slice) => {
+                let mut first_page = PhysicalPage::from_memory_slice(mem_slice);
+                first_page.fill_with_junk(5); // FIXME: fill other pages in block, too
+                Ok(PhysicalPageBlock { first_page, count })
             }
             Err(_) => Err(AllocationError::NoMoreMemory),
         };
@@ -113,6 +137,28 @@ impl PhysicalPageAllocator {
     #[inline]
     pub fn allocated_count(&self) -> usize {
         self.num_pages() - self.available_count()
+    }
+}
+
+pub struct PhysicalPageBlock {
+    first_page: PhysicalPage,
+    count: usize,
+}
+impl PhysicalPageBlock {
+    fn ptr_start(&self) -> *mut RawPage {
+        self.first_page.ptr_start()
+    }
+
+    fn ptr_end(&self) -> *mut u8 {
+        unsafe { self.first_page.ptr_start().add(self.count).cast::<u8>() }
+    }
+
+    pub fn addr(&self) -> PhysicalAddress {
+        PhysicalAddress::new(self.ptr_start() as usize)
+    }
+
+    pub fn end_addr(&self) -> PhysicalAddress {
+        PhysicalAddress::new(self.ptr_end() as usize)
     }
 }
 
