@@ -84,11 +84,7 @@ impl LinkedListAllocator {
             chunk.as_mut_ptr().write_bytes(5, chunk.len());
         }
 
-        let entry_ptr = chunk.as_mut_ptr().cast::<Hole>();
-        unsafe {
-            (*entry_ptr).size = actual_size;
-        }
-        self.freelist.push(entry_ptr);
+        self.freelist.push(chunk.as_mut_ptr(), actual_size);
     }
 }
 
@@ -104,21 +100,23 @@ impl FreeList {
         }
     }
 
-    fn push(&mut self, entry_ptr: *mut Hole) {
-        let size;
-        unsafe {
-            size = (*entry_ptr).size;
-            (*entry_ptr).next = self.head;
-        }
+    fn push(&mut self, start_ptr: *mut u8, size: usize) {
         assert!(size >= min_size(), "hole too small to add to free list");
-        self.head = entry_ptr;
+        let hole_ptr = start_ptr.cast::<Hole>();
+        unsafe {
+            hole_ptr.write(Hole {
+                size,
+                next: self.head,
+            });
+        }
+        self.head = hole_ptr;
         self.free_bytes += size;
     }
 
     /// Finds a chunk so that its size is exactly equal to `size`, or is greater than `size + size_of::<Hole>()`
     /// (so that it can be split and the remainder put back onto the list).
     /// Returns a pointer to the now-free chunk and removes it from free list
-    fn pop_first_fit(&mut self, size: usize) -> Option<*mut Hole> {
+    fn pop_first_fit(&mut self, size: usize) -> Option<*mut u8> {
         assert!(size >= min_size(), "size too small to get from free list");
         let mut prev_entry: *mut Hole = ptr::null_mut();
         let mut current_entry: *mut Hole = self.head;
@@ -135,7 +133,7 @@ impl FreeList {
                     }
                 }
                 self.free_bytes -= size;
-                return Some(current_entry);
+                return Some(current_entry.cast::<u8>());
             } else if chunk_size > (size + size_of::<Hole>()) {
                 // split (make previous entry point to the remainder of the current entry after using up `size`)
                 unsafe {
@@ -154,7 +152,7 @@ impl FreeList {
                     }
                 }
                 self.free_bytes -= size;
-                return Some(current_entry);
+                return Some(current_entry.cast::<u8>());
             }
             // move on to the next item
             prev_entry = current_entry;
