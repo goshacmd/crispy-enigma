@@ -118,7 +118,7 @@ impl RoundRobinScheduler {
                             continue;
                         }
 
-                        println!("[hart {}] running pid={}", hartid, process.pid);
+                        // println!("[hart {}] running pid={}", hartid, process.pid);
 
                         process.status = ProcessStatus::Running;
                         // process is borrowed mutably, but this is okay because

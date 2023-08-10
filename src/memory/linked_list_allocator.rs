@@ -50,36 +50,16 @@ impl LinkedListAllocator {
         self.freelist.lock().free_bytes
     }
 
-    /// Frees a previously allocated chunk of memory and puts it back on the free list.
-    /// The passed in chunk must have been previously allocated using `alloc`. (The only exception is when allocator initializes and adds all heap memory to free list.)
-    /// Size of chunk must be equal to or greater than the size of `FreeListEntry` structure, panics if a chunk of smaller size is passed in
-    /// (should not be possible when using the exact `alloc`d chunk)
-    pub fn free(&mut self, chunk: &mut [u8]) {
-        if chunk.len() < size_of::<FreeListEntry>() {
-            panic!("chunk size too small");
-        }
-
-        // fill with junk
-        unsafe {
-            chunk.as_mut_ptr().write_bytes(5, chunk.len());
-        }
-
-        let entry_ptr = chunk.as_mut_ptr().cast::<FreeListEntry>();
-        unsafe {
-            (*entry_ptr).size = chunk.len();
-        }
-        self.freelist.lock().push(entry_ptr);
-    }
-
-    /// Request some memory. Requested size must be equal to or greater than the size of the `FreeListEntry` structure.
-    /// Panicks if smaller size is passed in.
+    /// Request some memory
     pub fn alloc(&mut self, size: usize) -> Result<&mut [u8], AllocationError> {
-        if size < size_of::<FreeListEntry>() {
-            panic!("chunk size too small");
+        // if requested size is smaller than min_size, round up to min_size
+        let mut actual_size = size;
+        if actual_size < min_size() {
+            actual_size = min_size();
         }
 
-        if let Some(mut entry_ptr) = self.freelist.lock().pop_first_fit(size) {
-            let mut start_ptr = entry_ptr.cast::<u8>();
+        if let Some(entry_ptr) = self.freelist.lock().pop_first_fit(actual_size) {
+            let start_ptr = entry_ptr.cast::<u8>();
             let chunk = unsafe { slice::from_raw_parts_mut(start_ptr, size) };
             // fill with junk
             unsafe {
@@ -91,11 +71,32 @@ impl LinkedListAllocator {
             Err(AllocationError::NotEnoughMemory)
         }
     }
+
+    /// Frees a previously allocated chunk of memory and puts it back on the free list.
+    /// The passed in chunk must have been previously allocated using `alloc`.
+    /// (The only exception is when allocator initializes and adds all heap memory to free list.)
+    pub fn free(&mut self, chunk: &mut [u8]) {
+        let mut actual_size = chunk.len();
+        if actual_size < min_size() {
+            actual_size = min_size();
+        }
+
+        // fill with junk
+        unsafe {
+            chunk.as_mut_ptr().write_bytes(5, chunk.len());
+        }
+
+        let entry_ptr = chunk.as_mut_ptr().cast::<Hole>();
+        unsafe {
+            (*entry_ptr).size = actual_size;
+        }
+        self.freelist.lock().push(entry_ptr);
+    }
 }
 
 struct FreeList {
     free_bytes: usize,
-    head: *mut FreeListEntry,
+    head: *mut Hole,
 }
 impl FreeList {
     const fn new() -> Self {
@@ -105,20 +106,24 @@ impl FreeList {
         }
     }
 
-    fn push(&mut self, entry_ptr: *mut FreeListEntry) {
+    fn push(&mut self, entry_ptr: *mut Hole) {
+        let size;
         unsafe {
+            size = (*entry_ptr).size;
             (*entry_ptr).next = self.head;
         }
+        assert!(size >= min_size(), "hole too small to add to free list");
         self.head = entry_ptr;
-        self.free_bytes = unsafe { (*entry_ptr).size };
+        self.free_bytes += size;
     }
 
-    /// Finds a chunk so that its size is exactly equal to `size`, or is greater than `size + size_of::<FreeListEntry>()`
+    /// Finds a chunk so that its size is exactly equal to `size`, or is greater than `size + size_of::<Hole>()`
     /// (so that it can be split and the remainder put back onto the list).
     /// Returns a pointer to the now-free chunk and removes it from free list
-    fn pop_first_fit(&mut self, size: usize) -> Option<*mut FreeListEntry> {
-        let mut prev_entry: *mut FreeListEntry = ptr::null_mut();
-        let mut current_entry: *mut FreeListEntry = self.head;
+    fn pop_first_fit(&mut self, size: usize) -> Option<*mut Hole> {
+        assert!(size >= min_size(), "size too small to get from free list");
+        let mut prev_entry: *mut Hole = ptr::null_mut();
+        let mut current_entry: *mut Hole = self.head;
         while !current_entry.is_null() {
             let chunk_size = unsafe { (*current_entry).size };
             if chunk_size == size {
@@ -133,12 +138,11 @@ impl FreeList {
                 }
                 self.free_bytes -= size;
                 return Some(current_entry);
-            } else if chunk_size > (size + size_of::<FreeListEntry>()) {
+            } else if chunk_size > (size + size_of::<Hole>()) {
                 // split (make previous entry point to the remainder of the current entry after using up `size`)
                 unsafe {
                     let remainder_size = (*current_entry).size - size;
-                    let remainder_entry =
-                        current_entry.cast::<u8>().add(size).cast::<FreeListEntry>();
+                    let remainder_entry = current_entry.cast::<u8>().add(size).cast::<Hole>();
                     (*remainder_entry).size = remainder_size;
                     (*remainder_entry).next = (*current_entry).next;
 
@@ -162,9 +166,14 @@ impl FreeList {
     }
 }
 
-struct FreeListEntry {
+#[inline]
+fn min_size() -> usize {
+    size_of::<Hole>()
+}
+
+struct Hole {
     // size including this entry/head
     size: usize,
     next: *mut Self,
 }
-impl FreeListEntry {}
+impl Hole {}
