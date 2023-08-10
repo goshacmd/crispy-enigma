@@ -154,7 +154,8 @@ extern "C" fn s_kernel_trap_handler() {
 #[derive(Copy, Clone)]
 struct HartExecution {
     // TODO: replace pointer with ref
-    current_process: Option<*mut process::Process>,
+    // ProcessSliceReturn represents a return value of a single timeslice of `current_process` — usually whether the process completed, faulted, or should be scheduled again
+    current_process: Option<(*mut process::Process, Option<process::ProcessSliceReturn>)>,
     main_thread_context: ThreadContext,
 }
 impl HartExecution {
@@ -167,8 +168,11 @@ impl HartExecution {
 }
 
 /// When process kernel thread returns, execution will resume from this point
-pub fn switch_to_main_kernel_thread() {
+pub fn switch_to_main_kernel_thread(slice_return: process::ProcessSliceReturn) {
+    let hart_exec = get_current_hart_exec();
     let proc = get_current_process();
+    let proc_tuple = hart_exec.current_process.as_mut().unwrap();
+    proc_tuple.1 = Some(slice_return);
 
     if interrupts_enabled() {
         println!("switch to main interruptable");
@@ -219,7 +223,6 @@ extern "C" fn s_user_trap_handler() -> ! {
     // Now that we're in the kernel, switch to kernel interrupt handler
     activate_kernel_interrupt_handler();
 
-    let hart_exec = get_current_hart_exec();
     let proc = get_current_process();
     // Save user program counter
     let tf = proc.trapframe_mut();
@@ -249,7 +252,7 @@ extern "C" fn s_user_trap_handler() -> ! {
                 handle_syscall(proc);
             }
             _ => {
-                process::fault(proc, exc);
+                process::fault(exc);
             }
         },
     }
@@ -265,13 +268,18 @@ fn clock_interrupt() {
 }
 
 #[inline]
-pub fn get_maybe_current_process() -> Option<*mut process::Process> {
-    unsafe { get_current_hart_exec().current_process }
+fn get_maybe_current_process() -> Option<*mut process::Process> {
+    unsafe { get_current_hart_exec().current_process.map(|cp| cp.0) }
+}
+
+#[inline]
+fn get_current_process_return_val() -> process::ProcessSliceReturn {
+    get_current_hart_exec().current_process.unwrap().1.unwrap()
 }
 
 #[inline]
 /// Panics if no current process
-pub fn get_current_process<'a>() -> &'a mut process::Process {
+fn get_current_process<'a>() -> &'a mut process::Process {
     unsafe {
         get_maybe_current_process()
             .expect("no current process")
@@ -283,7 +291,7 @@ pub fn get_current_process<'a>() -> &'a mut process::Process {
 #[inline]
 fn set_current_process(process: &mut process::Process) {
     let hart_exec = get_current_hart_exec();
-    hart_exec.current_process = Some(process);
+    hart_exec.current_process = Some((process, None));
 }
 
 #[inline]
@@ -294,7 +302,7 @@ fn unset_current_process() {
     hart_exec.current_process = None;
 }
 
-pub fn run_process_for_slice(proc: &mut process::Process) {
+pub fn run_process_for_slice(proc: &mut process::Process) -> process::ProcessSliceReturn {
     interrupts_off();
 
     set_current_process(proc);
@@ -304,9 +312,13 @@ pub fn run_process_for_slice(proc: &mut process::Process) {
 
     switch_to_kernel_thread(proc); // will return when kernel thread yields
 
+    let slice_ret = get_current_process_return_val();
+
     // once returned to main thread:
     unset_current_process();
     vm::activate_kernel_page_table();
+
+    slice_ret
 }
 
 pub fn switch_to_user_mode() -> ! {

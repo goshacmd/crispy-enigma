@@ -43,5 +43,5 @@ fn handle_sys_print(process: &mut Process) -> usize {
 fn handler_sys_exit(process: &mut Process) -> usize {
     let exit_code = process.trapframe().a0;
 
-    exit(process, exit_code);
+    exit(exit_code);
 }

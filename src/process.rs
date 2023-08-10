@@ -44,25 +44,22 @@ pub fn scheduler() -> ! {
 }
 
 pub fn yield_to_scheduler(current_process: &mut Process) {
-    current_process.status = ProcessStatus::Runnable;
-    switch_to_main_kernel_thread();
+    switch_to_main_kernel_thread(ProcessSliceReturn::Pending);
 }
 
-pub fn exit(current_process: &mut Process, exit_code: usize) -> ! {
+pub fn exit(exit_code: usize) -> ! {
     // TODO: clean up process memory
-    current_process.status = ProcessStatus::Dead(ProcessTerminationCause::Exit(exit_code));
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread();
+    switch_to_main_kernel_thread(ProcessSliceReturn::Completed(exit_code));
     // will never return
     println!("zombie");
     loop {}
 }
 
-pub fn fault(current_process: &mut Process, exception: CPUException) -> ! {
+pub fn fault(exception: CPUException) -> ! {
     // TODO: clean up process memory
-    current_process.status = ProcessStatus::Dead(ProcessTerminationCause::Fault(exception));
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread();
+    switch_to_main_kernel_thread(ProcessSliceReturn::Failed(exception));
     println!("zombie");
     loop {}
 }
@@ -77,6 +74,7 @@ enum ProcessCreationError {
 // TODO: limit max number of processes
 const INITIAL_QUEUE_CAPACITY: usize = 16;
 struct RoundRobinScheduler {
+    // TODO: separate task list/table from task queue (which only needs task id)
     // boxed because vecdeque moves its elements, and we want process to have a stable address (for trapframe and kernel thread context)
     // TODO: do we even need locks around the process itself, given only one hart/scheduler can hold it at a time (by popping it off the queue)
     queue: Spinlock<VecDeque<Box<Spinlock<Process>>>>,
@@ -122,20 +120,27 @@ impl RoundRobinScheduler {
                     process.status = ProcessStatus::Running;
                     // process is borrowed mutably, but this is okay because
                     // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                    trap::run_process_for_slice(process);
+                    let poll_value = trap::run_process_for_slice(process);
 
-                    if let ProcessStatus::Dead(cause) = process.status {
-                        match cause {
-                            ProcessTerminationCause::Exit(code) => println!(
+                    match poll_value {
+                        ProcessSliceReturn::Pending => {
+                            process.status = ProcessStatus::Runnable;
+                        }
+                        ProcessSliceReturn::Completed(exit_code) => {
+                            process.status =
+                                ProcessStatus::Dead(ProcessTerminationCause::Exit(exit_code));
+                            println!(
                                 "[hart {}] process pid={} exited with code {}",
-                                hartid, process.pid, code
-                            ),
-                            ProcessTerminationCause::Fault(exc) => {
-                                println!(
-                                    "[hart {}] process pid={} terminated for {:?}",
-                                    hartid, process.pid, exc
-                                )
-                            }
+                                hartid, process.pid, exit_code
+                            );
+                        }
+                        ProcessSliceReturn::Failed(exc) => {
+                            process.status =
+                                ProcessStatus::Dead(ProcessTerminationCause::Fault(exc));
+                            println!(
+                                "[hart {}] process pid={} terminated for {:?}",
+                                hartid, process.pid, exc
+                            );
                         }
                     }
                 }
@@ -145,6 +150,14 @@ impl RoundRobinScheduler {
             }
         }
     }
+}
+
+/// Represents the result of running a process for a single timeslice
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProcessSliceReturn {
+    Pending,              // should run again
+    Completed(usize),     // exited - with code
+    Failed(CPUException), // ran into a CPU fault
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
