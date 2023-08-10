@@ -2,12 +2,10 @@
 
 use core::arch::{asm, global_asm};
 
-// FIXME: avoid having to import implementation detail macros somehow
 use crate::context_switch::{
-    load_trapframe_addr_into_a0, restore_kernel_gp, restore_registers_from_stack,
-    restore_user_registers_from_trapframe, save_registers_on_stack,
-    save_user_registers_in_trapframe, supervisor_to_user_switch_and_sret,
-    switch_hart_thread_context, user_to_supervisor_switch, ThreadContext,
+    restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
+    supervisor_to_user_switch_and_sret, switch_hart_thread_context, user_to_supervisor_switch,
+    ThreadContext,
 };
 use crate::kernel::{get_hartid, get_uart};
 use crate::memory::vm;
