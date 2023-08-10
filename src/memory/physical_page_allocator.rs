@@ -140,6 +140,7 @@ impl PhysicalPageAllocator {
     }
 }
 
+// FIXME: rework this?
 pub struct PhysicalPageBlock {
     first_page: PhysicalPage,
     count: usize,

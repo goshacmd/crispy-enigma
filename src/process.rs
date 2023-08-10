@@ -203,6 +203,22 @@ impl Drop for Process {
     }
 }
 
+// TODO: smth like this to store on HartExec?
+// struct CurrentProcessReference {
+//     process: *mut Process,
+//     invalidated: AtomicBool,
+// }
+// impl CurrentProcessReference {
+//     fn new(process: &mut Process) -> Self {
+//         CurrentProcessReference {
+//             process: process,
+//             invalidated: AtomicBool::new(false),
+//         }
+//     }
+// }
+
+// impl Deref for CurrentProcessReference {}
+
 fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process {
     let mut memory =
         vm::ProcessVirtualMemory::init().expect("could not allocate memory for the process");

@@ -2,7 +2,9 @@
 // TODO: heap allocator based on Allocator so that kernel can use the heap for its internal needs, too?
 
 use super::address::PhysicalAddress;
-pub use super::physical_page_allocator::{AllocationError, PhysicalPage, PhysicalPageAllocator};
+pub use super::physical_page_allocator::{
+    AllocationError, PhysicalPage, PhysicalPageAllocator, PhysicalPageBlock,
+};
 use super::PAGE_SIZE;
 use crate::platform::QemuVirtMachine::{HEAP_END, HEAP_START};
 
@@ -15,6 +17,10 @@ fn get_allocator() -> &'static mut PhysicalPageAllocator {
 /// Allocates a single 4096-byte page
 pub fn alloc() -> Result<PhysicalPage, AllocationError> {
     get_allocator().alloc_page()
+}
+
+pub fn alloc_block(count: usize) -> Result<PhysicalPageBlock, AllocationError> {
+    get_allocator().alloc_consecutive(count)
 }
 
 /// Allocates a single 4096-byte page and zeros its contents

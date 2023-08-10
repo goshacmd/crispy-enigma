@@ -4,6 +4,9 @@ use core::arch::asm;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+extern crate alloc;
+
+use crate::allocator;
 use crate::console;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
@@ -69,6 +72,9 @@ pub extern "C" fn kmain() -> ! {
             "  kernel page table initialized, total pages: {}, physical memory {:#x} - {:#x}",
             kmem_stats.num_pages, kmem_stats.phys_start, kmem_stats.phys_end,
         );
+
+        allocator::init();
+        println!("  kernel heap initialized");
 
         memory::vm::init();
         memory::vm::init_hart();

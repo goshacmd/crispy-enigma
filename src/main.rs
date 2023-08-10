@@ -26,6 +26,7 @@ macro_rules! println
 	});
 }
 
+mod allocator;
 mod console;
 mod context_switch;
 mod kernel;
