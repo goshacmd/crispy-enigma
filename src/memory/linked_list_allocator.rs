@@ -3,7 +3,6 @@ use core::ptr;
 use core::slice;
 
 use super::PhysicalAddress;
-use crate::spinlock::Spinlock;
 
 #[derive(Copy, Clone, Debug)]
 pub enum AllocationError {
@@ -14,6 +13,7 @@ pub enum AllocationError {
 // TODO: attempt to defragment on failed allocation?
 // might be easier if the linked list is sorted
 
+/// It is up to consumers of this allocator to synchronize access
 pub struct LinkedListAllocator {
     /// Range of physical memory that this allocator can exercise control over
     base_addr: PhysicalAddress,
@@ -21,9 +21,7 @@ pub struct LinkedListAllocator {
     /// Linked list that tracks free segments of memory.
     /// Linked list entries are not stored separaretly; instead, free list entries are just reinterpretations of unused memory.
     /// Thus, the only overhead of the free list structure is its pointer to the first entry and its free bytes field.
-    ///
-    /// The list is wrapped into a lock to avoid races.
-    freelist: Spinlock<FreeList>,
+    freelist: FreeList,
 }
 impl LinkedListAllocator {
     /// Initializes an empty allocator. You should call `init` before actually using it
@@ -31,7 +29,7 @@ impl LinkedListAllocator {
         LinkedListAllocator {
             base_addr: PhysicalAddress::new(0),
             end_addr: PhysicalAddress::new(0),
-            freelist: Spinlock::new(FreeList::new()),
+            freelist: FreeList::new(),
         }
     }
 
@@ -47,7 +45,7 @@ impl LinkedListAllocator {
     }
 
     pub fn get_free_byte_count(&self) -> usize {
-        self.freelist.lock().free_bytes
+        self.freelist.free_bytes
     }
 
     /// Request some memory
@@ -58,7 +56,7 @@ impl LinkedListAllocator {
             actual_size = min_size();
         }
 
-        if let Some(entry_ptr) = self.freelist.lock().pop_first_fit(actual_size) {
+        if let Some(entry_ptr) = self.freelist.pop_first_fit(actual_size) {
             let start_ptr = entry_ptr.cast::<u8>();
             let chunk = unsafe { slice::from_raw_parts_mut(start_ptr, size) };
             // fill with junk
@@ -90,7 +88,7 @@ impl LinkedListAllocator {
         unsafe {
             (*entry_ptr).size = actual_size;
         }
-        self.freelist.lock().push(entry_ptr);
+        self.freelist.push(entry_ptr);
     }
 }
 

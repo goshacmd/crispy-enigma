@@ -5,6 +5,7 @@ use core::slice;
 use super::linked_list_allocator::LinkedListAllocator;
 use super::PAGE_SIZE;
 use super::{PhysicalAddress, PPN};
+use crate::spinlock::Spinlock;
 
 #[derive(Copy, Clone, Debug)]
 pub enum AllocationError {
@@ -17,8 +18,9 @@ pub struct PhysicalPageAllocator {
     pub base_addr: PhysicalAddress,
     pub end_addr: PhysicalAddress,
 
-    /// Page allocator is just a wrapper over a linked list allocator of arbitrarily-sized chunks
-    inner_allocator: LinkedListAllocator,
+    /// Page allocator is just a wrapper over a linked list allocator of arbitrarily-sized chunks.
+    /// Wrapped into a spinlock to avoid races
+    inner_allocator: Spinlock<LinkedListAllocator>,
 }
 impl PhysicalPageAllocator {
     /// Initializes an empty allocator. You should call `init` before actually using it
@@ -26,7 +28,7 @@ impl PhysicalPageAllocator {
         PhysicalPageAllocator {
             base_addr: PhysicalAddress::new(0),
             end_addr: PhysicalAddress::new(0),
-            inner_allocator: LinkedListAllocator::empty(),
+            inner_allocator: Spinlock::new(LinkedListAllocator::empty()),
         }
     }
 
@@ -51,7 +53,7 @@ impl PhysicalPageAllocator {
 
         self.base_addr = heap_start;
         self.end_addr = heap_end;
-        self.inner_allocator.init(heap_start, heap_end);
+        self.inner_allocator.lock().init(heap_start, heap_end);
 
         Ok(())
     }
@@ -84,12 +86,12 @@ impl PhysicalPageAllocator {
             panic!("cannot free a page outside of physical memory bounds");
         }
 
-        self.inner_allocator.free(page.to_mem_slice());
+        self.inner_allocator.lock().free(page.to_mem_slice());
     }
 
     /// Allocate a new 4096-byte page
     pub fn alloc_page(&mut self) -> Result<PhysicalPage, AllocationError> {
-        let alloc_result = match self.inner_allocator.alloc(PAGE_SIZE) {
+        let alloc_result = match self.inner_allocator.lock().alloc(PAGE_SIZE) {
             Ok(mem_slice) => {
                 let mut page = PhysicalPage::from_memory_slice(mem_slice);
                 page.fill_with_junk(5);
@@ -104,7 +106,7 @@ impl PhysicalPageAllocator {
     /// Get number of available pages
     #[inline]
     pub fn available_count(&self) -> usize {
-        self.inner_allocator.get_free_byte_count() / PAGE_SIZE
+        self.inner_allocator.lock().get_free_byte_count() / PAGE_SIZE
     }
 
     /// Get number of allocated pages
