@@ -4,8 +4,6 @@ use core::arch::asm;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-extern crate alloc;
-
 use crate::console;
 use crate::kernel_allocator;
 use crate::memory;

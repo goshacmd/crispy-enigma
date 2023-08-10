@@ -3,6 +3,8 @@
 #![no_main]
 #![no_std]
 
+extern crate alloc;
+
 #[macro_export]
 macro_rules! print
 {

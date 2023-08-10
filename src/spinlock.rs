@@ -24,6 +24,14 @@ impl<T> Spinlock<T> {
         SpinlockGuard { lock: self }
     }
 
+    pub fn try_lock(&self) -> Option<SpinlockGuard<'_, T>> {
+        if self.raw_lock.try_acquire() {
+            Some(SpinlockGuard { lock: self })
+        } else {
+            None
+        }
+    }
+
     fn _release(&self) {
         self.raw_lock.release();
     }
@@ -81,6 +89,25 @@ impl RawSpinlock {
 
     fn is_holding(&self) -> bool {
         self.locked.load(Ordering::Relaxed) && self.holding_hartid.get() == Some(get_hartid())
+    }
+
+    pub fn try_acquire(&self) -> bool {
+        trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
+
+        if self.is_holding() {
+            panic!("acquire: already holding");
+        }
+
+        if self
+            .locked
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Acquire)
+            == Ok(false)
+        {
+            self.holding_hartid.set(Some(get_hartid()));
+            true
+        } else {
+            false
+        }
     }
 
     pub fn acquire(&self) {

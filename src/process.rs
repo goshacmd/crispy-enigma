@@ -1,3 +1,6 @@
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+use core::mem::MaybeUninit;
 use core::ops::DerefMut;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,11 +16,15 @@ use crate::trap::{self, switch_to_main_kernel_thread};
 // TODO: kill processes on exceptions (& log?)
 // TODO: clean up memory if any stage of process creation fails
 
-static mut SCHEDULER: RoundRobinScheduler = RoundRobinScheduler::new();
+static mut SCHEDULER: MaybeUninit<RoundRobinScheduler> = MaybeUninit::uninit();
+fn get_scheduler() -> &'static mut RoundRobinScheduler {
+    unsafe { SCHEDULER.assume_init_mut() }
+}
 
 pub fn init() {
-    let scheduler: &mut RoundRobinScheduler;
-    unsafe { scheduler = &mut SCHEDULER };
+    let scheduler = RoundRobinScheduler::new();
+    unsafe { SCHEDULER.write(scheduler) };
+    let scheduler = get_scheduler();
 
     let (test_program_addr1, test_program_size1) = loader::load_test_program1();
     scheduler
@@ -31,17 +38,9 @@ pub fn init() {
 }
 
 pub fn scheduler() -> ! {
-    // TODO: support other harts
-    // TODO: locks around each process
+    let scheduler = get_scheduler();
 
-    let scheduler: &mut RoundRobinScheduler;
-    unsafe { scheduler = &mut SCHEDULER };
-
-    if get_hartid() == 0 {
-        scheduler.scheduler();
-    }
-
-    loop {}
+    scheduler.scheduler();
 }
 
 pub fn yield_to_scheduler(current_process: &mut Process) {
@@ -73,31 +72,34 @@ enum ProcessCreationError {
     OutOfSlots,
 }
 
-// TODO: support multiple processes
-// TODO: support multiple harts
-// TODO: locks around each process so that process picking & updating is synchronized
-// TODO: queue (might be better to implement with kernel heap so that max process limit can be avoided)
+// TODO: process affinity to hart to boost performance?
 // TODO: priorities?
-const MAX_PROCESSES: usize = 4;
+// TODO: limit max number of processes
+const INITIAL_QUEUE_CAPACITY: usize = 16;
 struct RoundRobinScheduler {
-    processes: [Option<Spinlock<Process>>; MAX_PROCESSES],
+    // boxed because vecdeque moves its elements, and we want process to have a stable address (for trapframe and kernel thread context)
+    // TODO: do we even need locks around the process itself, given only one hart/scheduler can hold it at a time (by popping it off the queue)
+    queue: Spinlock<VecDeque<Box<Spinlock<Process>>>>,
 }
 impl RoundRobinScheduler {
-    pub const fn new() -> RoundRobinScheduler {
+    pub fn new() -> RoundRobinScheduler {
         RoundRobinScheduler {
-            processes: [None, None, None, None],
+            queue: Spinlock::new(VecDeque::with_capacity(INITIAL_QUEUE_CAPACITY)),
         }
     }
 
     fn add_process(&mut self, process: Process) -> Result<(), ProcessCreationError> {
-        // TODO: lock?
-        for i in 0..MAX_PROCESSES {
-            if self.processes[i].is_none() {
-                self.processes[i] = Some(Spinlock::new(process));
-                return Ok(());
-            }
-        }
-        Err(ProcessCreationError::OutOfSlots)
+        let mut queue = self.queue.lock();
+        queue.push_back(Box::new(Spinlock::new(process)));
+        Ok(())
+    }
+
+    fn pop(&mut self) -> Option<Box<Spinlock<Process>>> {
+        self.queue.lock().pop_front()
+    }
+
+    fn put_back(&mut self, boxed_process: Box<Spinlock<Process>>) {
+        self.queue.lock().push_back(boxed_process)
     }
 
     fn scheduler(&mut self) -> ! {
@@ -105,41 +107,41 @@ impl RoundRobinScheduler {
         loop {
             trap::interrupts_on();
 
-            for maybe_process in &mut self.processes {
-                match maybe_process {
-                    None => continue,
-                    Some(ref mut locked_process) => {
-                        // will auto-lock upon exit of this scope, aka when continuing the loop
-                        let mut process_guard = locked_process.lock();
-                        let process = process_guard.deref_mut(); // `*process_guard` tries to copy the process itself for some reason, not a give reference
+            if let Some(boxed_process) = self.pop() {
+                {
+                    // this should unlock immediately since process is popped off the queue, so no other scheduler should have it
+                    let mut process_guard = boxed_process.lock();
+                    let process = process_guard.deref_mut(); // `*process_guard` tries to copy the process itself for some reason, not a give reference
 
-                        if process.status != ProcessStatus::Runnable {
-                            continue;
-                        }
+                    if process.status != ProcessStatus::Runnable {
+                        continue;
+                    }
 
-                        // println!("[hart {}] running pid={}", hartid, process.pid);
+                    // println!("[hart {}] running pid={}", hartid, process.pid);
 
-                        process.status = ProcessStatus::Running;
-                        // process is borrowed mutably, but this is okay because
-                        // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                        trap::run_process_for_slice(process);
+                    process.status = ProcessStatus::Running;
+                    // process is borrowed mutably, but this is okay because
+                    // `run_process_for_slice` will store it temporarily, and unset it before returning here
+                    trap::run_process_for_slice(process);
 
-                        if let ProcessStatus::Dead(cause) = process.status {
-                            match cause {
-                                ProcessTerminationCause::Exit(code) => println!(
-                                    "[hart {}] process pid={} exited with code {}",
-                                    hartid, process.pid, code
-                                ),
-                                ProcessTerminationCause::Fault(exc) => {
-                                    println!(
-                                        "[hart {}] process pid={} terminated for {:?}",
-                                        hartid, process.pid, exc
-                                    )
-                                }
+                    if let ProcessStatus::Dead(cause) = process.status {
+                        match cause {
+                            ProcessTerminationCause::Exit(code) => println!(
+                                "[hart {}] process pid={} exited with code {}",
+                                hartid, process.pid, code
+                            ),
+                            ProcessTerminationCause::Fault(exc) => {
+                                println!(
+                                    "[hart {}] process pid={} terminated for {:?}",
+                                    hartid, process.pid, exc
+                                )
                             }
                         }
                     }
                 }
+
+                // put it back on the queue
+                self.put_back(boxed_process);
             }
         }
     }
@@ -202,22 +204,6 @@ impl Drop for Process {
         println!("dropped process pid={}", self.pid);
     }
 }
-
-// TODO: smth like this to store on HartExec?
-// struct CurrentProcessReference {
-//     process: *mut Process,
-//     invalidated: AtomicBool,
-// }
-// impl CurrentProcessReference {
-//     fn new(process: &mut Process) -> Self {
-//         CurrentProcessReference {
-//             process: process,
-//             invalidated: AtomicBool::new(false),
-//         }
-//     }
-// }
-
-// impl Deref for CurrentProcessReference {}
 
 fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process {
     let mut memory =
