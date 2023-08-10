@@ -6,7 +6,7 @@ use core::slice;
 use crate::memory::PhysicalAddress;
 use crate::spinlock::Spinlock;
 
-use super::locked_heap_allocator::InitableAllocator;
+use super::locked_heap_allocator::LockedHeapAllocator;
 
 #[derive(Copy, Clone, Debug)]
 pub enum AllocationError {
@@ -90,20 +90,18 @@ impl LinkedListAllocator {
     }
 }
 
-impl InitableAllocator for LinkedListAllocator {
-    fn init(&mut self, heap_start: PhysicalAddress, heap_end: PhysicalAddress) {
-        self.init(heap_start, heap_end)
-    }
-}
-
-unsafe impl GlobalAlloc for Spinlock<LinkedListAllocator> {
+unsafe impl GlobalAlloc for LockedHeapAllocator<LinkedListAllocator> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        println!("global allocating");
+
         let mut alloc = self.lock();
         let slice = alloc.alloc_chunk(layout).expect("could not allocate");
         slice.as_mut_ptr()
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        println!("global deallocating");
+
         let slice = slice::from_raw_parts_mut(ptr, layout.size());
         self.lock().free_chunk(slice, layout)
     }

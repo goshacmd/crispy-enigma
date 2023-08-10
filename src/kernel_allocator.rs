@@ -10,7 +10,7 @@ pub fn init() {
     let block = alloc_block(KERNEL_HEAP_PAGES).expect("could not allocate pages for kernel heap");
     let heap_start = block.addr();
     let heap_end = block.end_addr();
-    get_allocator().init(heap_start, heap_end);
+    get_allocator().lock().init(heap_start, heap_end);
 }
 
 fn get_allocator() -> &'static mut LockedHeapAllocator<LinkedListAllocator> {
