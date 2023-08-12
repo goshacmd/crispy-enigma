@@ -33,19 +33,28 @@ fn activate_kernel_interrupt_handler() {
     s_csr::set_stvec(stvec);
 }
 
-// TODO: this should be per-process instead of per hart
-#[derive(Clone, Copy)]
-struct HartInterruptsStatus {
+#[derive(Clone, Copy, Debug)]
+pub struct ThreadInterruptsStatus {
     num_pauses: isize,
     prev_interrupts_enabled: bool,
 }
-static mut HART_INT_STATUS: [HartInterruptsStatus; QemuVirtMachine::HARTS] =
-    [HartInterruptsStatus {
-        num_pauses: 0,
-        prev_interrupts_enabled: false,
-    }; QemuVirtMachine::HARTS];
-fn hart_int_status() -> &'static mut HartInterruptsStatus {
-    unsafe { &mut HART_INT_STATUS[get_hartid() as usize] }
+impl ThreadInterruptsStatus {
+    pub const fn empty() -> Self {
+        // TODO: is it reasonable to default `prev_interrupts_enabled` to `true`?
+        ThreadInterruptsStatus {
+            num_pauses: 0,
+            prev_interrupts_enabled: true,
+        }
+    }
+}
+
+#[inline]
+fn get_current_thread_interrupts_status<'a>() -> &'a mut ThreadInterruptsStatus {
+    let hart_exect = get_current_hart_exec();
+    match hart_exect.current_process {
+        None => &mut hart_exect.main_thread_interrupts_status,
+        Some((process, _)) => unsafe { (*process).kernel_thread_interrupts_status_mut() },
+    }
 }
 
 #[inline]
@@ -85,23 +94,28 @@ pub fn pause_interrupts() {
     let old = interrupts_enabled();
 
     interrupts_off();
-    if hart_int_status().num_pauses == 0 {
-        hart_int_status().prev_interrupts_enabled = old;
+
+    let int_status = get_current_thread_interrupts_status();
+    if int_status.num_pauses == 0 {
+        int_status.prev_interrupts_enabled = old;
     }
-    hart_int_status().num_pauses += 1;
+    int_status.num_pauses += 1;
 }
 
 pub fn unpause_interrupts() {
     if interrupts_enabled() {
         panic!("interrupts already enabled");
     }
-    if hart_int_status().num_pauses < 1 {
+
+    let int_status = get_current_thread_interrupts_status();
+
+    if int_status.num_pauses < 1 {
         panic!("invalid interrupts state");
     }
 
-    hart_int_status().num_pauses -= 1;
+    int_status.num_pauses -= 1;
 
-    if hart_int_status().num_pauses == 0 && hart_int_status().prev_interrupts_enabled {
+    if int_status.num_pauses == 0 && int_status.prev_interrupts_enabled {
         interrupts_on();
     }
 }
@@ -154,21 +168,23 @@ extern "C" fn s_kernel_trap_handler() {
 #[derive(Copy, Clone)]
 struct HartExecution {
     // TODO: replace pointer with ref
-    // ProcessSliceReturn represents a return value of a single timeslice of `current_process` — usually whether the process completed, faulted, or should be scheduled again
-    current_process: Option<(*mut process::Process, Option<process::ProcessSliceReturn>)>,
+    // ProcessPollResult represents a return value of a single timeslice of `current_process` — usually whether the process completed, faulted, or should be scheduled again
+    current_process: Option<(*mut process::Process, Option<process::ProcessPollResult>)>,
     main_thread_context: ThreadContext,
+    main_thread_interrupts_status: ThreadInterruptsStatus,
 }
 impl HartExecution {
     const fn new() -> HartExecution {
         HartExecution {
             current_process: None,
             main_thread_context: ThreadContext::empty(),
+            main_thread_interrupts_status: ThreadInterruptsStatus::empty(),
         }
     }
 }
 
 /// When process kernel thread returns, execution will resume from this point
-pub fn switch_to_main_kernel_thread(slice_return: process::ProcessSliceReturn) {
+pub fn switch_to_main_kernel_thread(slice_return: process::ProcessPollResult) {
     let hart_exec = get_current_hart_exec();
     let proc = get_current_process();
     let proc_tuple = hart_exec.current_process.as_mut().unwrap();
@@ -178,15 +194,21 @@ pub fn switch_to_main_kernel_thread(slice_return: process::ProcessSliceReturn) {
         println!("switch to main interruptable");
         loop {}
     }
-    if hart_int_status().num_pauses > 1 {
+    let thread_interrupts = get_current_thread_interrupts_status();
+    // weirdly, this does not seem to work properly, try this:
+    // println!(
+    //     "i {:?}, {:?}",
+    //     thread_interrupts.num_pauses,
+    //     thread_interrupts.num_pauses != 0
+    // );
+    // prints "1, true" and yet the conditional branch does not run
+    if thread_interrupts.num_pauses != 0 {
         println!(
             "cannot hold process kernel thread locks across switches to main thread ({})",
-            hart_int_status().num_pauses
+            thread_interrupts.num_pauses
         );
         loop {}
     }
-
-    let prev_interrupts_enabled = hart_int_status().prev_interrupts_enabled;
 
     let main_thread_context = &mut get_current_hart_exec().main_thread_context;
     let process_kernel_thread_context = proc.kernel_thread_context_mut();
@@ -194,8 +216,6 @@ pub fn switch_to_main_kernel_thread(slice_return: process::ProcessSliceReturn) {
     unsafe {
         switch_hart_thread_context(process_kernel_thread_context, main_thread_context);
     }
-
-    hart_int_status().prev_interrupts_enabled = prev_interrupts_enabled;
 }
 
 /// When main kernel thread returns, execution will resume from this point
@@ -273,7 +293,7 @@ fn get_maybe_current_process() -> Option<*mut process::Process> {
 }
 
 #[inline]
-fn get_current_process_return_val() -> process::ProcessSliceReturn {
+fn get_current_process_return_val() -> process::ProcessPollResult {
     get_current_hart_exec().current_process.unwrap().1.unwrap()
 }
 
@@ -302,7 +322,16 @@ fn unset_current_process() {
     hart_exec.current_process = None;
 }
 
-pub fn run_process_for_slice(proc: &mut process::Process) -> process::ProcessSliceReturn {
+pub fn run_process_for_slice(proc: &mut process::Process) -> process::ProcessPollResult {
+    let thread_interrupts = get_current_thread_interrupts_status();
+    if thread_interrupts.num_pauses > 1 {
+        println!(
+            "scheduler thread cannot hold more than one lock (for the process itself), found: {} locks",
+            thread_interrupts.num_pauses
+        );
+        loop {}
+    }
+
     interrupts_off();
 
     set_current_process(proc);

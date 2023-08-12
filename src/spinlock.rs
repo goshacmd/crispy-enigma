@@ -106,6 +106,7 @@ impl RawSpinlock {
             self.holding_hartid.set(Some(get_hartid()));
             true
         } else {
+            trap::unpause_interrupts();
             false
         }
     }

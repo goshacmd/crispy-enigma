@@ -9,7 +9,7 @@ use crate::kernel::get_hartid;
 use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
 use crate::spinlock::Spinlock;
-use crate::trap::{self, switch_to_main_kernel_thread};
+use crate::trap::{self, switch_to_main_kernel_thread, ThreadInterruptsStatus};
 
 // WIP
 
@@ -44,13 +44,13 @@ pub fn scheduler() -> ! {
 }
 
 pub fn yield_to_scheduler(current_process: &mut Process) {
-    switch_to_main_kernel_thread(ProcessSliceReturn::Pending);
+    switch_to_main_kernel_thread(ProcessPollResult::Pending);
 }
 
 pub fn exit(exit_code: usize) -> ! {
     // TODO: clean up process memory
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread(ProcessSliceReturn::Completed(exit_code));
+    switch_to_main_kernel_thread(ProcessPollResult::Completed(exit_code));
     // will never return
     println!("zombie");
     loop {}
@@ -59,7 +59,7 @@ pub fn exit(exit_code: usize) -> ! {
 pub fn fault(exception: CPUException) -> ! {
     // TODO: clean up process memory
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread(ProcessSliceReturn::Failed(exception));
+    switch_to_main_kernel_thread(ProcessPollResult::Failed(exception));
     println!("zombie");
     loop {}
 }
@@ -123,10 +123,10 @@ impl RoundRobinScheduler {
                     let poll_value = trap::run_process_for_slice(process);
 
                     match poll_value {
-                        ProcessSliceReturn::Pending => {
+                        ProcessPollResult::Pending => {
                             process.status = ProcessStatus::Runnable;
                         }
-                        ProcessSliceReturn::Completed(exit_code) => {
+                        ProcessPollResult::Completed(exit_code) => {
                             process.status =
                                 ProcessStatus::Dead(ProcessTerminationCause::Exit(exit_code));
                             println!(
@@ -134,7 +134,7 @@ impl RoundRobinScheduler {
                                 hartid, process.pid, exit_code
                             );
                         }
-                        ProcessSliceReturn::Failed(exc) => {
+                        ProcessPollResult::Failed(exc) => {
                             process.status =
                                 ProcessStatus::Dead(ProcessTerminationCause::Fault(exc));
                             println!(
@@ -154,7 +154,7 @@ impl RoundRobinScheduler {
 
 /// Represents the result of running a process for a single timeslice
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ProcessSliceReturn {
+pub enum ProcessPollResult {
     Pending,              // should run again
     Completed(usize),     // exited - with code
     Failed(CPUException), // ran into a CPU fault
@@ -183,6 +183,7 @@ pub struct Process {
     pub status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
     kernel_thread_context: ThreadContext,
+    kernel_thread_interrupts_status: ThreadInterruptsStatus,
 }
 impl Process {
     #[inline]
@@ -209,6 +210,11 @@ impl Process {
     pub fn kernel_thread_context_mut(&mut self) -> &mut ThreadContext {
         &mut self.kernel_thread_context
     }
+
+    #[inline]
+    pub fn kernel_thread_interrupts_status_mut(&mut self) -> &mut ThreadInterruptsStatus {
+        &mut self.kernel_thread_interrupts_status
+    }
 }
 
 impl Drop for Process {
@@ -232,9 +238,11 @@ fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process
         status: ProcessStatus::Runnable,
         memory,
         kernel_thread_context,
+        kernel_thread_interrupts_status: ThreadInterruptsStatus::empty(),
     }
 }
 
+// FIXME: get rid of this once user programs can be loaded from ELF on disk
 mod loader {
     use crate::memory::{PhysicalAddress, PAGE_SIZE};
 
