@@ -33,7 +33,7 @@ fn activate_kernel_interrupt_handler() {
     s_csr::set_stvec(stvec);
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct ThreadInterruptsStatus {
     num_pauses: isize,
     prev_interrupts_enabled: bool,
@@ -165,7 +165,6 @@ extern "C" fn s_kernel_trap_handler() {
 }
 
 // current execution data of the hart, which includes a user process, and context of main kernel thread (scheduler) on that hart
-#[derive(Copy, Clone)]
 struct HartExecution {
     // TODO: replace pointer with ref
     // ProcessPollResult represents a return value of a single timeslice of `current_process` — usually whether the process completed, faulted, or should be scheduled again
@@ -194,7 +193,8 @@ pub fn switch_to_main_kernel_thread(slice_return: process::ProcessPollResult) {
         println!("switch to main interruptable");
         loop {}
     }
-    let thread_interrupts = get_current_thread_interrupts_status();
+    let thread_interrupts =
+        unsafe { (*hart_exec.current_process.unwrap().0).kernel_thread_interrupts_status_mut() };
     // weirdly, this does not seem to work properly, try this:
     // println!(
     //     "i {:?}, {:?}",
@@ -228,8 +228,12 @@ pub fn switch_to_kernel_thread(proc: &mut process::Process) {
     }
 }
 
-static mut HART_EXECUTIONS: [HartExecution; QemuVirtMachine::HARTS] =
-    [HartExecution::new(); QemuVirtMachine::HARTS];
+static mut HART_EXECUTIONS: [HartExecution; QemuVirtMachine::HARTS] = [
+    HartExecution::new(),
+    HartExecution::new(),
+    HartExecution::new(),
+    HartExecution::new(),
+];
 
 fn get_current_hart_exec() -> &'static mut HartExecution {
     unsafe { &mut HART_EXECUTIONS[get_hartid() as usize] }

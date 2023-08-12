@@ -112,6 +112,7 @@ impl RoundRobinScheduler {
                     let process = process_guard.deref_mut(); // `*process_guard` tries to copy the process itself for some reason, not a give reference
 
                     if process.status != ProcessStatus::Runnable {
+                        // FIXME: this causes the process to not be put back and therefore dropped
                         continue;
                     }
 
@@ -220,6 +221,7 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         // TODO
+        panic!("should not be happening yet");
         println!("dropped process pid={}", self.pid);
     }
 }
