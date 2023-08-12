@@ -193,9 +193,10 @@ pub fn switch_to_main_kernel_thread(slice_return: process::ProcessPollResult) {
         println!("switch to main interruptable");
         loop {}
     }
+
     let thread_interrupts =
         unsafe { (*hart_exec.current_process.unwrap().0).kernel_thread_interrupts_status_mut() };
-    // weirdly, this does not seem to work properly, try this:
+    // FIXME: RUST WEIRD: weirdly, this does not seem to work properly, try this:
     // println!(
     //     "i {:?}, {:?}",
     //     thread_interrupts.num_pauses,
@@ -327,6 +328,8 @@ fn unset_current_process() {
 }
 
 pub fn run_process_for_slice(proc: &mut process::Process) -> process::ProcessPollResult {
+    interrupts_off();
+
     let thread_interrupts = get_current_thread_interrupts_status();
     if thread_interrupts.num_pauses > 1 {
         println!(
@@ -335,8 +338,6 @@ pub fn run_process_for_slice(proc: &mut process::Process) -> process::ProcessPol
         );
         loop {}
     }
-
-    interrupts_off();
 
     set_current_process(proc);
 
