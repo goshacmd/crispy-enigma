@@ -185,8 +185,13 @@ impl HartExecution {
 /// When process kernel thread returns, execution will resume from this point
 pub fn switch_to_main_kernel_thread(slice_return: process::ProcessPollResult) {
     let hart_exec = get_current_hart_exec();
-    let proc = get_current_process();
-    let proc_tuple = hart_exec.current_process.as_mut().unwrap();
+    let proc_tuple = hart_exec
+        .current_process
+        .as_mut()
+        .expect("no current process");
+    let proc_ptr = proc_tuple.0;
+    let proc = unsafe { &mut *proc_ptr };
+
     proc_tuple.1 = Some(slice_return);
 
     if interrupts_enabled() {
@@ -262,7 +267,7 @@ extern "C" fn s_user_trap_handler() -> ! {
                 handle_clock_interrupt();
 
                 // TODO: decide if we want to give up CPU now
-                process::yield_to_scheduler(proc);
+                process::yield_to_scheduler();
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),
@@ -293,11 +298,6 @@ fn clock_interrupt() {
 }
 
 #[inline]
-fn get_maybe_current_process() -> Option<*mut process::Process> {
-    unsafe { get_current_hart_exec().current_process.map(|cp| cp.0) }
-}
-
-#[inline]
 fn get_current_process_return_val() -> process::ProcessPollResult {
     get_current_hart_exec().current_process.unwrap().1.unwrap()
 }
@@ -306,7 +306,9 @@ fn get_current_process_return_val() -> process::ProcessPollResult {
 /// Panics if no current process
 fn get_current_process<'a>() -> &'a mut process::Process {
     unsafe {
-        get_maybe_current_process()
+        get_current_hart_exec()
+            .current_process
+            .map(|cp| cp.0)
             .expect("no current process")
             .as_mut()
             .unwrap()

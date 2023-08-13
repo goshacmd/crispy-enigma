@@ -43,7 +43,7 @@ pub fn scheduler() -> ! {
     scheduler.scheduler();
 }
 
-pub fn yield_to_scheduler(current_process: &mut Process) {
+pub fn yield_to_scheduler() {
     switch_to_main_kernel_thread(ProcessPollResult::Pending);
 }
 
