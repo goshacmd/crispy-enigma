@@ -86,7 +86,7 @@ pub struct Trapframe {
 }
 
 #[inline]
-pub unsafe fn switch_hart_thread_context(old: &mut ThreadContext, new: &mut ThreadContext) {
+pub unsafe fn switch_hart_thread_context(old: *mut ThreadContext, new: *mut ThreadContext) {
     unsafe { _switch_hart_thread_context(old, new) };
 }
 

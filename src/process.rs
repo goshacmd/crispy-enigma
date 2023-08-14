@@ -192,13 +192,8 @@ pub struct Process {
 }
 impl Process {
     #[inline]
-    pub fn trapframe(&self) -> &Trapframe {
-        self.memory.trapframe()
-    }
-
-    #[inline]
-    pub fn trapframe_mut(&mut self) -> &mut Trapframe {
-        self.memory.trapframe_mut()
+    pub fn trapframe_ptr(&self) -> *mut Trapframe {
+        self.memory.trapframe_ptr()
     }
 
     #[inline]
@@ -212,13 +207,13 @@ impl Process {
     }
 
     #[inline]
-    pub fn kernel_thread_context_mut(&mut self) -> &mut ThreadContext {
-        &mut self.kernel_thread_context
+    pub fn kernel_thread_context_ptr(&self) -> *mut ThreadContext {
+        &self.kernel_thread_context as *const _ as *mut _
     }
 
     #[inline]
-    pub fn kernel_thread_interrupts_status_mut(&mut self) -> &mut ThreadInterruptsStatus {
-        &mut self.kernel_thread_interrupts_status
+    pub fn kernel_thread_interrupts_status_ptr(&self) -> *mut ThreadInterruptsStatus {
+        &self.kernel_thread_interrupts_status as *const _ as *mut _
     }
 }
 

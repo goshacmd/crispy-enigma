@@ -1,6 +1,6 @@
 use crate::process::{exit, Process};
 
-type SyscallHandler = fn(process: &mut Process) -> usize;
+type SyscallHandler = unsafe fn(process: *mut Process) -> usize;
 
 fn find_handler(a7: usize) -> Option<SyscallHandler> {
     match a7 {
@@ -13,35 +13,37 @@ fn find_handler(a7: usize) -> Option<SyscallHandler> {
 }
 
 // TODO: more complete set of well designed syscalls
-pub fn handle_syscall(process: &mut Process) {
+pub unsafe fn handle_syscall(process: *mut Process) {
     // a7 is going to be syscall ID, a0-a6 are syscall arguments
 
-    let trapframe = process.trapframe_mut();
+    let trapframe = (*process).trapframe_ptr();
 
-    match find_handler(trapframe.a7) {
+    match find_handler((*trapframe).a7) {
         Some(handler) => {
             let return_code = handler(process);
             // put syscall return value into a0 when done
-            process.trapframe_mut().a0 = return_code;
+            (*trapframe).a0 = return_code;
         }
         None => {
-            println!("unknown syscall code {}", trapframe.a7);
-            trapframe.a0 = 999; // fixme: -1?
+            println!("unknown syscall code {}", (*trapframe).a7);
+            (*trapframe).a0 = 999; // fixme: -1?
         }
     }
 }
 
 // arg 0 - number to print
 // arg 1-6 - unused
-fn handle_sys_print(process: &mut Process) -> usize {
-    let a0 = process.trapframe().a0;
-    println!("print call (pid {}): {}", process.pid, a0);
+unsafe fn handle_sys_print(process: *mut Process) -> usize {
+    let trapframe = (*process).trapframe_ptr();
+    let a0 = (*trapframe).a0;
+    println!("print call (pid {}): {}", (*process).pid, a0);
     return 0;
 }
 
 // arg 0 - exit code
-fn handler_sys_exit(process: &mut Process) -> usize {
-    let exit_code = process.trapframe().a0;
+unsafe fn handler_sys_exit(process: *mut Process) -> usize {
+    let trapframe = (*process).trapframe_ptr();
+    let exit_code = (*trapframe).a0;
 
     exit(exit_code);
 }

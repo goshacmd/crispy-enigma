@@ -227,9 +227,11 @@ impl ProcessVirtualMemory {
         };
 
         // init trapframe
-        let trapframe = memory.trapframe_mut();
-        trapframe.pc = memory.code_start_virt_addr()._as_usize();
-        trapframe.sp = memory.stack_start_virt_addr()._as_usize();
+        let trapframe = memory.trapframe_ptr();
+        unsafe {
+            (*trapframe).pc = memory.code_start_virt_addr()._as_usize();
+            (*trapframe).sp = memory.stack_start_virt_addr()._as_usize();
+        }
 
         Some(memory)
     }
@@ -268,24 +270,11 @@ impl ProcessVirtualMemory {
     }
 
     #[inline]
-    pub fn trapframe(&self) -> &Trapframe {
+    pub fn trapframe_ptr(&self) -> *mut Trapframe {
         unsafe {
             self.trapframe_phys_page
                 .as_byte_ptr_mut()
                 .cast::<Trapframe>()
-                .as_ref()
-                .unwrap()
-        }
-    }
-
-    #[inline]
-    pub fn trapframe_mut(&self) -> &mut Trapframe {
-        unsafe {
-            self.trapframe_phys_page
-                .as_byte_ptr_mut()
-                .cast::<Trapframe>()
-                .as_mut()
-                .unwrap()
         }
     }
 }
