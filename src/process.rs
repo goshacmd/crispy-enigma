@@ -4,12 +4,13 @@ use core::mem::MaybeUninit;
 use core::ops::DerefMut;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use crate::context_switch::{ThreadContext, Trapframe};
+use crate::context_switch::Trapframe;
+use crate::exec::{main_kernel_thread, process_kernel_thread, KernelThread};
 use crate::kernel::get_hartid;
 use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
 use crate::spinlock::Spinlock;
-use crate::trap::{self, switch_to_main_kernel_thread, ThreadInterruptsStatus};
+use crate::trap;
 
 // WIP
 
@@ -44,13 +45,13 @@ pub fn scheduler() -> ! {
 }
 
 pub fn yield_to_scheduler() {
-    switch_to_main_kernel_thread(ProcessPollResult::Pending);
+    process_kernel_thread::yield_to_main(ProcessPollResult::Pending);
 }
 
 pub fn exit(exit_code: usize) -> ! {
     // TODO: clean up process memory
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread(ProcessPollResult::Completed(exit_code));
+    process_kernel_thread::yield_to_main(ProcessPollResult::Completed(exit_code));
     // will never return
     println!("zombie");
     loop {}
@@ -59,7 +60,8 @@ pub fn exit(exit_code: usize) -> ! {
 pub fn fault(exception: CPUException) -> ! {
     // TODO: clean up process memory
     // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    switch_to_main_kernel_thread(ProcessPollResult::Failed(exception));
+    process_kernel_thread::yield_to_main(ProcessPollResult::Failed(exception));
+    // will never return
     println!("zombie");
     loop {}
 }
@@ -125,7 +127,9 @@ impl RoundRobinScheduler {
                     process.status = ProcessStatus::Running;
                     // process is borrowed mutably, but this is okay because
                     // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                    let poll_value = trap::run_process_for_slice(process);
+                    let poll_value = main_kernel_thread::run_process_for_timeslice(process);
+
+                    // println!("[hart {}] ran pid={}", hartid, process.pid);
 
                     match poll_value {
                         ProcessPollResult::Pending => {
@@ -187,8 +191,7 @@ pub struct Process {
     pub pid: u64,
     pub status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
-    kernel_thread_context: ThreadContext,
-    kernel_thread_interrupts_status: ThreadInterruptsStatus,
+    kernel_thread: KernelThread,
 }
 impl Process {
     #[inline]
@@ -207,13 +210,8 @@ impl Process {
     }
 
     #[inline]
-    pub fn kernel_thread_context_ptr(&self) -> *mut ThreadContext {
-        &self.kernel_thread_context as *const _ as *mut _
-    }
-
-    #[inline]
-    pub fn kernel_thread_interrupts_status_ptr(&self) -> *mut ThreadInterruptsStatus {
-        &self.kernel_thread_interrupts_status as *const _ as *mut _
+    pub fn kernel_thread(&self) -> &KernelThread {
+        &self.kernel_thread
     }
 }
 
@@ -230,16 +228,13 @@ fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process
         vm::ProcessVirtualMemory::init().expect("could not allocate memory for the process");
     memory.load_program_code(program_addr, program_size); // FIXME
 
-    let mut kernel_thread_context = ThreadContext::empty();
-    kernel_thread_context.ra = trap::switch_to_user_mode as usize;
-    kernel_thread_context.sp = memory.kernel_stack_start_virt_addr()._as_usize();
+    let kernel_thread = KernelThread::process_kernel_thread(memory.kernel_stack_start_virt_addr());
 
     Process {
         pid: get_next_pid(),
         status: ProcessStatus::Runnable,
         memory,
-        kernel_thread_context,
-        kernel_thread_interrupts_status: ThreadInterruptsStatus::empty(),
+        kernel_thread: kernel_thread,
     }
 }
 

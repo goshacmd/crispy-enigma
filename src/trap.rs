@@ -7,6 +7,7 @@ use crate::context_switch::{
     supervisor_to_user_switch_and_sret, switch_hart_thread_context, user_to_supervisor_switch,
     ThreadContext, Trapframe,
 };
+use crate::exec::{self, current_thread, process_kernel_thread};
 use crate::kernel::{get_hartid, get_uart};
 use crate::memory::{vm, VirtualAddress};
 use crate::platform::QemuVirtMachine;
@@ -33,10 +34,16 @@ fn activate_kernel_interrupt_handler() {
     s_csr::set_stvec(stvec);
 }
 
+pub fn activate_user_process_interrupt_handler() {
+    let handler_addr = addr_of_asm_user_interrupt_handler();
+    let stvec = Tvec::new(TrapMode::Direct, handler_addr);
+    s_csr::set_stvec(stvec);
+}
+
 #[derive(Debug)]
 pub struct ThreadInterruptsStatus {
-    num_pauses: isize,
-    prev_interrupts_enabled: bool,
+    pub num_pauses: isize,
+    pub prev_interrupts_enabled: bool,
 }
 impl ThreadInterruptsStatus {
     pub const fn empty() -> Self {
@@ -45,15 +52,6 @@ impl ThreadInterruptsStatus {
             num_pauses: 0,
             prev_interrupts_enabled: true,
         }
-    }
-}
-
-#[inline]
-unsafe fn get_current_thread_interrupts_status<'a>() -> *mut ThreadInterruptsStatus {
-    let hart_exect = get_current_hart_exec();
-    match (*hart_exect).current_process {
-        None => &mut (*hart_exect).main_thread_interrupts_status as *mut _,
-        Some((process, _)) => (*process).kernel_thread_interrupts_status_ptr(),
     }
 }
 
@@ -95,13 +93,12 @@ pub fn pause_interrupts() {
 
     interrupts_off();
 
-    unsafe {
-        let int_status = get_current_thread_interrupts_status();
-        if (*int_status).num_pauses == 0 {
-            (*int_status).prev_interrupts_enabled = old;
+    current_thread::get_current_thread_interrupts_status().with(|int_status| {
+        if int_status.num_pauses == 0 {
+            int_status.prev_interrupts_enabled = old;
         }
-        (*int_status).num_pauses += 1;
-    }
+        int_status.num_pauses += 1;
+    });
 }
 
 pub fn unpause_interrupts() {
@@ -109,19 +106,17 @@ pub fn unpause_interrupts() {
         panic!("interrupts already enabled");
     }
 
-    unsafe {
-        let int_status = get_current_thread_interrupts_status();
-
-        if (*int_status).num_pauses < 1 {
+    current_thread::get_current_thread_interrupts_status().with(|int_status| {
+        if int_status.num_pauses < 1 {
             panic!("invalid interrupts state");
         }
 
-        (*int_status).num_pauses -= 1;
+        int_status.num_pauses -= 1;
 
-        if (*int_status).num_pauses == 0 && (*int_status).prev_interrupts_enabled {
+        if int_status.num_pauses == 0 && int_status.prev_interrupts_enabled {
             interrupts_on();
         }
-    }
+    });
 }
 
 // clock interrupt is raised in machine mode as supervisor software interrupt
@@ -168,87 +163,6 @@ extern "C" fn s_kernel_trap_handler() {
     }
 }
 
-// current execution data of the hart, which includes a user process, and context of main kernel thread (scheduler) on that hart
-struct HartExecution {
-    // TODO: replace pointer with ref
-    // ProcessPollResult represents a return value of a single timeslice of `current_process` — usually whether the process completed, faulted, or should be scheduled again
-    current_process: Option<(*mut process::Process, Option<process::ProcessPollResult>)>,
-    main_thread_context: ThreadContext,
-    main_thread_interrupts_status: ThreadInterruptsStatus,
-}
-impl HartExecution {
-    const fn new() -> HartExecution {
-        HartExecution {
-            current_process: None,
-            main_thread_context: ThreadContext::empty(),
-            main_thread_interrupts_status: ThreadInterruptsStatus::empty(),
-        }
-    }
-}
-
-/// When process kernel thread returns, execution will resume from this point
-pub fn switch_to_main_kernel_thread(slice_return: process::ProcessPollResult) {
-    unsafe {
-        let hart_exec = get_current_hart_exec();
-        let mut proc_tuple = (*hart_exec).current_process.expect("no current process");
-        let proc_ptr = proc_tuple.0;
-
-        proc_tuple.1 = Some(slice_return);
-        (*hart_exec).current_process = Some(proc_tuple);
-
-        if interrupts_enabled() {
-            println!("switch to main interruptable");
-            loop {}
-        }
-
-        let thread_interrupts = (*proc_ptr).kernel_thread_interrupts_status_ptr();
-        // FIXME: RUST WEIRD: weirdly, this does not seem to work properly, try this:
-        // println!(
-        //     "i {:?}, {:?}",
-        //     (*thread_interrupts).num_pauses,
-        //     (*thread_interrupts).num_pauses != 0
-        // );
-        // prints "1, true" and yet the conditional branch does not run
-        if (*thread_interrupts).num_pauses != 0 {
-            println!(
-                "cannot hold process kernel thread locks across switches to main thread ({})",
-                (*thread_interrupts).num_pauses
-            );
-            loop {}
-        }
-
-        let main_thread_context = &mut (*hart_exec).main_thread_context as *const _ as *mut _;
-        let process_kernel_thread_context = (*proc_ptr).kernel_thread_context_ptr();
-
-        switch_hart_thread_context(process_kernel_thread_context, main_thread_context);
-    }
-}
-
-/// When main kernel thread returns, execution will resume from this point
-pub fn switch_to_kernel_thread() {
-    unsafe {
-        let hart_exec = get_current_hart_exec();
-        let proc_tuple = (*hart_exec).current_process.expect("no current process");
-        let proc_ptr = proc_tuple.0;
-
-        let main_thread_context = &mut (*hart_exec).main_thread_context as *const _ as *mut _;
-        let process_kernel_thread_context = (*proc_ptr).kernel_thread_context_ptr();
-
-        switch_hart_thread_context(main_thread_context, process_kernel_thread_context);
-    }
-}
-
-static mut HART_EXECUTIONS: [HartExecution; QemuVirtMachine::HARTS] = [
-    HartExecution::new(),
-    HartExecution::new(),
-    HartExecution::new(),
-    HartExecution::new(),
-];
-
-fn get_current_hart_exec() -> *mut HartExecution {
-    unsafe { &mut HART_EXECUTIONS[get_hartid() as usize] }
-}
-
 /// Gets called via assembly code if an interrupt occurs while running in U-mode
 /// This one should never return
 /// This runs on the user process's kernel thread, as opposed to the main hart's thread
@@ -257,7 +171,7 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
     // Now that we're in the kernel, switch to kernel interrupt handler
     activate_kernel_interrupt_handler();
 
-    let proc = get_current_process();
+    let proc = process_kernel_thread::get_current_process_ptr();
     // Save user program counter
     let tf = (*proc).trapframe_ptr();
     (*tf).pc = s_csr::sepc() as usize;
@@ -292,119 +206,13 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
     }
 
     // go back to user program
-    switch_to_user_mode();
+    process_kernel_thread::switch_to_user_mode();
 }
 
 static mut TICKS: Spinlock<u64> = Spinlock::new(0);
 fn clock_interrupt() {
     let mut ticks = unsafe { TICKS.lock() };
     *ticks = 1;
-}
-
-#[inline]
-unsafe fn get_current_process_return_val() -> process::ProcessPollResult {
-    (*get_current_hart_exec())
-        .current_process
-        .unwrap()
-        .1
-        .unwrap()
-}
-
-#[inline]
-/// Panics if no current process
-fn get_current_process<'a>() -> *mut process::Process {
-    unsafe {
-        (*get_current_hart_exec())
-            .current_process
-            .map(|cp| cp.0)
-            .expect("no current process")
-    }
-}
-
-#[inline]
-fn set_current_process(process: &mut process::Process) {
-    let hart_exec = get_current_hart_exec();
-    unsafe {
-        (*hart_exec).current_process = Some((process, None));
-    }
-}
-
-#[inline]
-/// Panics if no current process
-fn unset_current_process() {
-    let hart_exec = get_current_hart_exec();
-    unsafe {
-        assert!((*hart_exec).current_process.is_some());
-        (*hart_exec).current_process = None;
-    }
-}
-
-pub fn run_process_for_slice(proc: &mut process::Process) -> process::ProcessPollResult {
-    interrupts_off();
-
-    unsafe {
-        let thread_interrupts = get_current_thread_interrupts_status();
-        if (*thread_interrupts).num_pauses > 1 {
-            println!(
-            "scheduler thread cannot hold more than one lock (for the process itself), found: {} locks",
-            (*thread_interrupts).num_pauses
-        );
-            loop {}
-        }
-    }
-
-    set_current_process(proc);
-
-    // switch to process page table
-    vm::activate_process_page_table(proc);
-
-    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-    switch_to_kernel_thread(); // will return when kernel thread yields
-    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-
-    let slice_ret = unsafe { get_current_process_return_val() };
-
-    // once returned to main thread:
-    unset_current_process();
-    vm::activate_kernel_page_table();
-
-    slice_ret
-}
-
-pub fn switch_to_user_mode() -> ! {
-    interrupts_off();
-
-    let proc = get_current_process();
-
-    // while in user mode, use a different interrupt handler
-    let handler_addr = addr_of_asm_user_interrupt_handler();
-    let stvec = Tvec::new(TrapMode::Direct, handler_addr);
-    s_csr::set_stvec(stvec);
-
-    // return to user mode with interrupts enabled
-    s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
-
-    let kernel_sp: VirtualAddress;
-    let trapframe: *mut Trapframe;
-    unsafe {
-        kernel_sp = (*proc).memory().kernel_stack_start_virt_addr();
-        trapframe = (*proc).trapframe_ptr();
-    }
-
-    // set program counter
-    s_csr::set_sepc(unsafe { (*trapframe).pc as u64 });
-
-    // set kernel attrs
-    unsafe {
-        (*trapframe).kernel_hartid = get_hartid() as usize;
-        (*trapframe).kernel_sp = kernel_sp._as_usize();
-    }
-
-    unsafe {
-        asm!(supervisor_to_user_switch_and_sret!());
-    }
-
-    loop {}
 }
 
 // Timer interrupts will come here via machine-mode handler, everything else will come here directly.

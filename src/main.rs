@@ -31,6 +31,7 @@ macro_rules! println
 mod allocator;
 mod console;
 mod context_switch;
+mod exec;
 mod kernel;
 mod kernel_allocator;
 mod machine_entry;
