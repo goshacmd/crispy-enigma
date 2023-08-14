@@ -2,6 +2,8 @@
 
 use core::arch::global_asm;
 
+use crate::memory::VirtualAddress;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 /// Describes the registers that are preserved when switching between threads.
@@ -24,7 +26,7 @@ pub struct ThreadContext {
     pub s11: usize, // 108
 }
 impl ThreadContext {
-    pub const fn empty() -> ThreadContext {
+    pub const fn empty() -> Self {
         ThreadContext {
             ra: 0,
             sp: 0,
@@ -41,6 +43,13 @@ impl ThreadContext {
             s10: 0,
             s11: 0,
         }
+    }
+
+    pub fn with_ra_and_sp(ra: fn() -> !, sp: VirtualAddress) -> Self {
+        let mut ctx = ThreadContext::empty();
+        ctx.ra = ra as usize;
+        ctx.sp = sp._as_usize();
+        ctx
     }
 }
 

@@ -22,11 +22,11 @@ impl KernelThread {
     }
 
     pub fn process_kernel_thread(kernel_stack_start: VirtualAddress) -> Self {
-        let mut context = ThreadContext::empty();
-        context.ra = process_kernel_thread::switch_to_user_mode as usize;
-        context.sp = kernel_stack_start._as_usize();
         KernelThread {
-            context,
+            context: ThreadContext::with_ra_and_sp(
+                process_kernel_thread::switch_to_user_mode,
+                kernel_stack_start,
+            ),
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
     }
@@ -155,6 +155,14 @@ pub mod current_thread {
                 &unsafe { &*process_ptr }.kernel_thread().interrupts_status
             }
             _ => &exec_state.main_thread.interrupts_status,
+        }
+    }
+
+    pub fn is_running_process() -> bool {
+        let exec_state = get_current_hart_exec_state();
+        match exec_state.current_process.get() {
+            CurrentProcessState::Running(_) => true,
+            _ => false,
         }
     }
 }

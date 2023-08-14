@@ -152,7 +152,15 @@ extern "C" fn s_kernel_trap_handler() {
     match scause.trap() {
         STrap::Interrupt(int) => match int {
             // software interrupt means it's machine-level-forwarded timer interrupt
-            s_csr::Interrupt::SupervisorSoft => handle_clock_interrupt(),
+            s_csr::Interrupt::SupervisorSoft => {
+                handle_clock_interrupt();
+
+                // TODO: decide if we want to give up CPU now, but only if there is a currently-running user process
+                // FIXME: not exactly being used at all rn
+                if current_thread::is_running_process() {
+                    process::yield_to_scheduler();
+                }
+            }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other kernel interrupt: {:?}", int),
         },
@@ -161,6 +169,10 @@ extern "C" fn s_kernel_trap_handler() {
             panic!("kernel exception occurred: {:?}", exc)
         }
     }
+
+    // yield may have caused some traps to occur, restore sepc and sstatus
+    s_csr::set_sepc(sepc);
+    s_csr::set_sstatus(sstatus);
 }
 
 /// Gets called via assembly code if an interrupt occurs while running in U-mode
