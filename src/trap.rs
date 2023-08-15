@@ -6,7 +6,7 @@ use crate::context_switch::{
     restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
     user_to_supervisor_switch,
 };
-use crate::exec::{current_thread, process_kernel_thread};
+use crate::exec::{self, current_thread, process_kernel_thread, yield_to_scheduler};
 use crate::kernel::{get_hartid, get_uart};
 use crate::platform::QemuVirtMachine;
 use crate::plic;
@@ -162,7 +162,7 @@ extern "C" fn s_kernel_trap_handler() {
                 // TODO: decide if we want to give up CPU now, but only if there is a currently-running user process
                 // FIXME: not exactly being used at all rn
                 if current_thread::is_running_process() {
-                    process::yield_to_scheduler();
+                    yield_to_scheduler();
                 }
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
@@ -201,7 +201,7 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
                 handle_clock_interrupt();
 
                 // TODO: decide if we want to give up CPU now
-                process::yield_to_scheduler();
+                yield_to_scheduler();
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),
@@ -216,7 +216,7 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
                 handle_syscall(proc);
             }
             _ => {
-                process::fault(exc);
+                exec::fault(exc);
             }
         },
     }

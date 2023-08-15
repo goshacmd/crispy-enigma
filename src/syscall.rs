@@ -1,4 +1,5 @@
-use crate::process::{exit, Process};
+use crate::exec::exit;
+use crate::process::Process;
 
 type SyscallHandler = unsafe fn(process: *mut Process) -> usize;
 
