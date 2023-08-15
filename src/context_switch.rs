@@ -48,7 +48,7 @@ impl ThreadContext {
     pub fn with_ra_and_sp(ra: fn() -> !, sp: VirtualAddress) -> Self {
         let mut ctx = ThreadContext::empty();
         ctx.ra = ra as usize;
-        ctx.sp = sp._as_usize();
+        ctx.sp = sp.as_usize();
         ctx
     }
 }

@@ -19,7 +19,7 @@ pub mod QemuVirtMachine {
 
     // memory-mapped IO addresses are ofset to be at the very high virtual addresses
     const MAX_VIRT_ADDR: usize = 0x40_0000_0000; // 2^38; actually 2^39 (0x80_0000_0000) but that wasn't quite working
-    const MMIO_VIRT_OFFSET: usize = MAX_VIRT_ADDR - KERNEL_START._as_usize();
+    const MMIO_VIRT_OFFSET: usize = MAX_VIRT_ADDR - KERNEL_START.as_usize();
     // the rest of physical memory (kernel code, data, stack, as well as the heap portion) are mapped 1:1
 
     // trapframe page is placed at a fixed address for user<->kernel thread context switch
@@ -41,21 +41,21 @@ pub mod QemuVirtMachine {
         } else {
             0
         };
-        VirtualAddress::new(phys_addr._as_usize() + offset)
+        VirtualAddress::new(phys_addr.as_usize() + offset)
     }
 
     #[inline]
     /// Used to create VM memory mapping: Transform a physical memory-mapped IO device address into the virtual one.
     /// This is necessary because the kernel remaps MMIO to higher addresses.
     pub fn map_mmio_addr(phys_addr: PhysicalAddress) -> VirtualAddress {
-        VirtualAddress::new(phys_addr._as_usize() + MMIO_VIRT_OFFSET)
+        VirtualAddress::new(phys_addr.as_usize() + MMIO_VIRT_OFFSET)
     }
 
     #[inline]
     /// Used to create VM memory mapping.
     /// Non-MMIO addresses are currently identity-mapped, but it does not hurt to have this for more flexibility in the future
     pub fn map_physical_addr(phys_addr: PhysicalAddress) -> VirtualAddress {
-        VirtualAddress::new(phys_addr._as_usize())
+        VirtualAddress::new(phys_addr.as_usize())
     }
 
     pub fn TEXT_END() -> PhysicalAddress {

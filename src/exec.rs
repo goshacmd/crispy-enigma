@@ -348,7 +348,7 @@ pub mod process_kernel_thread {
         // set kernel attrs
         unsafe {
             (*trapframe).kernel_hartid = get_hartid() as usize;
-            (*trapframe).kernel_sp = kernel_sp._as_usize();
+            (*trapframe).kernel_sp = kernel_sp.as_usize();
         }
 
         unsafe {

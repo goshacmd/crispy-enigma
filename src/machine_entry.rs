@@ -117,7 +117,7 @@ fn set_up_timer_interrupts() {
         // [3] - address of CLINT MTIMECMP register
         // [4] - interval between interrupts (in cycles)
         let scratch = &mut TIMER_SCRATCH[hartid as usize];
-        scratch[3] = clint_mtimecmp_register_addr(hartid)._as_u64();
+        scratch[3] = clint_mtimecmp_register_addr(hartid).as_u64();
         scratch[4] = INTERVAL_CYCLES;
         m_csr::set_mscratch(scratch as *mut [u64; 5] as u64);
 

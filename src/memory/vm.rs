@@ -208,7 +208,7 @@ impl ProcessVirtualMemory {
         // kernel thread stack
         let kernel_stack_phys_page = phys::zalloc().ok()?;
         let kernel_stack_virt_addr = KERNEL_STACK_VIRT_ADDR;
-        let kernel_stack_start_virt = KERNEL_STACK_VIRT_ADDR.offset_by(PAGE_SIZE - 1)._as_usize();
+        let kernel_stack_start_virt = KERNEL_STACK_VIRT_ADDR.offset_by(PAGE_SIZE - 1).as_usize();
         page_table
             .map_page(
                 kernel_stack_virt_addr.vpn(),
@@ -229,8 +229,8 @@ impl ProcessVirtualMemory {
         // init trapframe
         let trapframe = memory.trapframe_ptr();
         unsafe {
-            (*trapframe).pc = memory.code_start_virt_addr()._as_usize();
-            (*trapframe).sp = memory.stack_start_virt_addr()._as_usize();
+            (*trapframe).pc = memory.code_start_virt_addr().as_usize();
+            (*trapframe).sp = memory.stack_start_virt_addr().as_usize();
         }
 
         Some(memory)

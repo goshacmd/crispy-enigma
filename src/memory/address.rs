@@ -21,7 +21,7 @@ impl PPN {
         if !addr.is_aligned(PAGE_SIZE) {
             panic!("cannoty construct a PPN from an unaligned address");
         }
-        PPN(addr._as_usize() >> 12)
+        PPN(addr.as_usize() >> 12)
     }
 
     pub fn offset_by(&self, offset: usize) -> PPN {
@@ -94,22 +94,20 @@ impl PhysicalAddress {
     }
 
     #[inline]
-    #[deprecated(note = "Avoid using this")]
-    pub const fn _as_usize(&self) -> usize {
+    pub const fn as_usize(&self) -> usize {
         // TODO: REMOVE
         self.0
     }
 
     #[inline]
-    #[deprecated(note = "Avoid using this")]
-    pub fn _as_u64(&self) -> u64 {
+    pub fn as_u64(&self) -> u64 {
         // TODO: REMOVE
         self.0 as u64
     }
 
     #[inline]
     fn bits(&self) -> u64 {
-        self._as_u64()
+        self.as_u64()
     }
 
     #[inline]
@@ -158,7 +156,7 @@ impl VPN {
         if !addr.is_aligned(PAGE_SIZE) {
             panic!("cannoty construct a VPN from an unaligned address");
         }
-        VPN(addr._as_usize() >> 12)
+        VPN(addr.as_usize() >> 12)
     }
 
     pub fn offset_by(&self, offset: usize) -> VPN {
@@ -226,15 +224,13 @@ impl VirtualAddress {
     }
 
     #[inline]
-    #[deprecated(note = "Avoid using this")]
-    pub const fn _as_usize(&self) -> usize {
+    pub const fn as_usize(&self) -> usize {
         // TODO: REMOVE
         self.0
     }
 
     #[inline]
-    #[deprecated(note = "Avoid using this")]
-    pub fn _as_u64(&self) -> u64 {
+    pub fn as_u64(&self) -> u64 {
         // TODO: REMOVE
         self.0 as u64
     }
@@ -246,7 +242,7 @@ impl VirtualAddress {
 
     #[inline]
     fn bits(&self) -> u64 {
-        self._as_u64()
+        self.as_u64()
     }
 
     #[inline]
