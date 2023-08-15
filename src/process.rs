@@ -1,5 +1,6 @@
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::sync::Arc;
 use core::mem::MaybeUninit;
 use core::ops::DerefMut;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -76,30 +77,41 @@ enum ProcessCreationError {
 // TODO: limit max number of processes
 const INITIAL_QUEUE_CAPACITY: usize = 16;
 struct RoundRobinScheduler {
+    // TODO: spinlock
+    // TODO: RwLock might be an even better fit?
+    // TODO: something lighter than Arc?
+    process_map: Spinlock<BTreeMap<ProcessId, Arc<Spinlock<Process>>>>,
     // TODO: separate task list/table from task queue (which only needs task id)
     // boxed because vecdeque moves its elements, and we want process to have a stable address (for trapframe and kernel thread context)
     // TODO: do we even need locks around the process itself, given only one hart/scheduler can hold it at a time (by popping it off the queue)
-    queue: Spinlock<VecDeque<Box<Spinlock<Process>>>>,
+    queue: Spinlock<VecDeque<ProcessId>>, // only runnable processes end up here
 }
 impl RoundRobinScheduler {
     pub fn new() -> RoundRobinScheduler {
         RoundRobinScheduler {
+            process_map: Spinlock::new(BTreeMap::new()),
             queue: Spinlock::new(VecDeque::with_capacity(INITIAL_QUEUE_CAPACITY)),
         }
     }
 
     fn add_process(&mut self, process: Process) -> Result<(), ProcessCreationError> {
-        let mut queue = self.queue.lock();
-        queue.push_back(Box::new(Spinlock::new(process)));
+        let pid = process.pid;
+        self.process_map
+            .lock()
+            .insert(pid, Arc::new(Spinlock::new(process)));
+        self.queue.lock().push_back(pid);
         Ok(())
     }
 
-    fn pop(&mut self) -> Option<Box<Spinlock<Process>>> {
-        self.queue.lock().pop_front()
+    fn pop(&mut self) -> Option<(ProcessId, Arc<Spinlock<Process>>)> {
+        let pid = self.queue.lock().pop_front()?;
+        let process_map = self.process_map.lock();
+        let process = process_map.get(&pid)?;
+        Some((pid, process.clone()))
     }
 
-    fn put_back(&mut self, boxed_process: Box<Spinlock<Process>>) {
-        self.queue.lock().push_back(boxed_process)
+    fn put_back(&mut self, pid: ProcessId) {
+        self.queue.lock().push_back(pid)
     }
 
     fn scheduler(&mut self) -> ! {
@@ -111,7 +123,7 @@ impl RoundRobinScheduler {
             // but if I use innline assembly to read `sstatus` directly, then it will be correct
             // println!("ie {:?}", trap::interrupts_enabled());
 
-            if let Some(boxed_process) = self.pop() {
+            if let Some((pid, boxed_process)) = self.pop() {
                 {
                     // this should unlock immediately since process is popped off the queue, so no other scheduler should have it
                     let mut process_guard = boxed_process.lock();
@@ -155,7 +167,7 @@ impl RoundRobinScheduler {
                 }
 
                 // put it back on the queue
-                self.put_back(boxed_process);
+                self.put_back(pid);
             }
         }
     }
@@ -167,6 +179,19 @@ pub enum ProcessPollResult {
     Pending,              // should run again
     Completed(usize),     // exited - with code
     Failed(CPUException), // ran into a CPU fault
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProcessId(u64);
+impl ProcessId {
+    pub fn as_u64(&self) -> u64 {
+        self.0
+    }
+}
+impl core::fmt::Display for ProcessId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
@@ -182,13 +207,15 @@ pub enum ProcessTerminationCause {
     Fault(CPUException),
 }
 
-static mut NEXT_PID: AtomicU64 = AtomicU64::new(1);
-fn get_next_pid() -> u64 {
-    unsafe { &NEXT_PID }.fetch_add(1, Ordering::SeqCst)
+fn get_next_pid() -> ProcessId {
+    static mut NEXT_PID: AtomicU64 = AtomicU64::new(1);
+
+    let next = unsafe { &NEXT_PID }.fetch_add(1, Ordering::SeqCst);
+    ProcessId(next)
 }
 
 pub struct Process {
-    pub pid: u64,
+    pub pid: ProcessId,
     pub status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
     kernel_thread: KernelThread,

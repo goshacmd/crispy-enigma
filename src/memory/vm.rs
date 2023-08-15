@@ -64,8 +64,8 @@ pub fn activate_kernel_page_table() {
 pub fn activate_process_page_table(proc: &Process) {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
-        // TODO: pid (`usize`) might be larger than `asid`, should handle this somehow
-        proc.pid,
+        // TODO: pid (`u64`) might be larger than `asid`, should handle this somehow
+        proc.pid.as_u64(),
         proc.page_table_ppn().value(),
     );
     s_csr::set_satp(satp);
