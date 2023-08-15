@@ -1,4 +1,3 @@
-use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use core::mem::MaybeUninit;
@@ -79,7 +78,7 @@ const INITIAL_QUEUE_CAPACITY: usize = 16;
 struct RoundRobinScheduler {
     // TODO: spinlock
     // TODO: RwLock might be an even better fit?
-    // TODO: something lighter than Arc?
+    // TODO: something lighter/more specialized than Arc?
     process_map: Spinlock<BTreeMap<ProcessId, Arc<Spinlock<Process>>>>,
     // TODO: separate task list/table from task queue (which only needs task id)
     // boxed because vecdeque moves its elements, and we want process to have a stable address (for trapframe and kernel thread context)

@@ -1,15 +1,13 @@
 //! Supervisor mode trap handling
 
-use core::arch::{asm, global_asm};
+use core::arch::global_asm;
 
 use crate::context_switch::{
     restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
-    supervisor_to_user_switch_and_sret, switch_hart_thread_context, user_to_supervisor_switch,
-    ThreadContext, Trapframe,
+    user_to_supervisor_switch,
 };
-use crate::exec::{self, current_thread, process_kernel_thread};
+use crate::exec::{current_thread, process_kernel_thread};
 use crate::kernel::{get_hartid, get_uart};
-use crate::memory::{vm, VirtualAddress};
 use crate::platform::QemuVirtMachine;
 use crate::plic;
 use crate::process;
@@ -129,6 +127,12 @@ fn handle_clock_interrupt() {
     s_csr::set_sip(s_csr::sip().set_supervisor_soft(false));
 }
 
+static mut TICKS: Spinlock<u64> = Spinlock::new(0);
+fn clock_interrupt() {
+    let mut ticks = unsafe { TICKS.lock() };
+    *ticks = 1;
+}
+
 fn handle_device_interrupt() {
     if let Some(interrupt) = plic::next() {
         match interrupt {
@@ -219,12 +223,6 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
 
     // go back to user program
     process_kernel_thread::switch_to_user_mode();
-}
-
-static mut TICKS: Spinlock<u64> = Spinlock::new(0);
-fn clock_interrupt() {
-    let mut ticks = unsafe { TICKS.lock() };
-    *ticks = 1;
 }
 
 // Timer interrupts will come here via machine-mode handler, everything else will come here directly.
