@@ -169,7 +169,7 @@ pub mod current_thread {
 
 /// Utilities that only make sense when we're on the main kernel thread
 pub mod main_kernel_thread {
-    use core::sync::atomic::{compiler_fence, Ordering};
+    use core::sync::atomic::{fence, Ordering};
 
     use crate::context_switch::switch_hart_thread_context;
     use crate::memory::vm;
@@ -206,7 +206,9 @@ pub mod main_kernel_thread {
         let main_thread_context = exec_state.get_main_thread_context_ptr();
         let process_thread_context = exec_state.get_current_process_thread_context_ptr();
 
+        fence(Ordering::SeqCst);
         switch_hart_thread_context(main_thread_context, process_thread_context);
+        fence(Ordering::SeqCst);
     }
 
     pub fn run_process_for_timeslice(process_ptr: *mut Process) -> ProcessPollResult {
@@ -222,12 +224,9 @@ pub mod main_kernel_thread {
         set_current_process(process_ptr);
         vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
 
-        compiler_fence(Ordering::SeqCst);
         unsafe { switch_to_process_kernel_thread() };
-        compiler_fence(Ordering::SeqCst);
 
         let poll_result = pop_current_process();
-
         vm::activate_kernel_page_table();
 
         poll_result
@@ -237,6 +236,7 @@ pub mod main_kernel_thread {
 /// Utilities that only make sense when we're in process kernel thread
 pub mod process_kernel_thread {
     use core::arch::asm;
+    use core::sync::atomic::{fence, Ordering};
 
     use crate::context_switch::{
         supervisor_to_user_switch_and_sret, switch_hart_thread_context, Trapframe,
@@ -276,7 +276,9 @@ pub mod process_kernel_thread {
 
         set_poll_result(poll_result);
 
+        fence(Ordering::SeqCst);
         switch_hart_thread_context(process_thread_context, main_thread_context);
+        fence(Ordering::SeqCst);
     }
 
     pub fn yield_to_main(poll_result: ProcessPollResult) {
