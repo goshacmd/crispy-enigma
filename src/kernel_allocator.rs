@@ -13,6 +13,6 @@ pub fn init() {
     get_allocator().lock().init(heap_start, heap_end);
 }
 
-fn get_allocator() -> &'static mut LockedHeapAllocator<LinkedListAllocator> {
+fn get_allocator() -> &'static LockedHeapAllocator<LinkedListAllocator> {
     unsafe { &mut ALLOCATOR }
 }

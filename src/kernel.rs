@@ -35,7 +35,7 @@ pub fn get_hartid() -> u8 {
 }
 
 static mut UART_SINGLETON: MaybeUninit<Uart> = MaybeUninit::uninit();
-pub fn get_uart() -> &'static mut Uart {
+pub fn get_uart() -> &'static Uart {
     unsafe { UART_SINGLETON.assume_init_mut() }
 }
 

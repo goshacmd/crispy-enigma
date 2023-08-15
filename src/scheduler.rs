@@ -16,7 +16,7 @@ use crate::trap;
 // TODO: kill processes on exceptions (& log?)
 
 static mut SCHEDULER: MaybeUninit<RoundRobinScheduler> = MaybeUninit::uninit();
-fn get_scheduler() -> &'static mut RoundRobinScheduler {
+fn get_scheduler() -> &'static RoundRobinScheduler {
     unsafe { SCHEDULER.assume_init_mut() }
 }
 
@@ -69,7 +69,7 @@ impl RoundRobinScheduler {
         }
     }
 
-    pub fn add_process(&mut self, process: Process) -> Result<(), ProcessCreationError> {
+    pub fn add_process(&self, process: Process) -> Result<(), ProcessCreationError> {
         let pid = process.pid;
         self.process_map
             .lock()
@@ -78,18 +78,18 @@ impl RoundRobinScheduler {
         Ok(())
     }
 
-    fn pop(&mut self) -> Option<(ProcessId, Arc<Spinlock<Process>>)> {
+    fn pop(&self) -> Option<(ProcessId, Arc<Spinlock<Process>>)> {
         let pid = self.queue.lock().pop_front()?;
         let process_map = self.process_map.lock();
         let process = process_map.get(&pid)?;
         Some((pid, process.clone()))
     }
 
-    fn put_back(&mut self, pid: ProcessId) {
+    fn put_back(&self, pid: ProcessId) {
         self.queue.lock().push_back(pid)
     }
 
-    pub fn scheduler(&mut self) -> ! {
+    pub fn scheduler(&self) -> ! {
         let hartid = get_hartid();
         loop {
             trap::interrupts_on();

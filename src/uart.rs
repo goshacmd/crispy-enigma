@@ -38,7 +38,7 @@ impl Uart {
         resolve_mmio_addr(self.base_address).as_byte_ptr_mut()
     }
 
-    pub fn init(&mut self) {
+    pub fn init(&self) {
         let ptr = self.mem_ptr();
         unsafe {
             // Disable interrupts
@@ -104,7 +104,7 @@ impl Uart {
         }
     }
 
-    pub fn handle_interrupt(&mut self) {
+    pub fn handle_interrupt(&self) {
         while let Some(ch) = self.getc() {
             // TODO: handle new char
             // TODO: avoid entangling with console

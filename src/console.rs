@@ -7,7 +7,7 @@ use crate::uart::Uart;
 use core::fmt::Write;
 use core::mem::MaybeUninit;
 
-pub fn init(uart: &'static mut Uart) {
+pub fn init(uart: &'static Uart) {
     let console = Console::new(uart);
     let console_lock = Spinlock::new(console);
     unsafe { CONSOLE_SINGLETON.write(console_lock) };
@@ -18,10 +18,10 @@ pub fn get() -> &'static Spinlock<Console> {
 }
 
 pub struct Console {
-    uart: &'static mut Uart,
+    uart: &'static Uart,
 }
 impl Console {
-    fn new(uart: &'static mut Uart) -> Console {
+    fn new(uart: &'static Uart) -> Console {
         Console { uart }
     }
 
