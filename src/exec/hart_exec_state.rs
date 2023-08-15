@@ -1,13 +1,13 @@
 use core::cell::UnsafeCell;
 use core::mem;
 
-use crate::context_switch::ThreadContext;
 use crate::kernel::get_hartid;
 use crate::memory::VirtualAddress;
 use crate::platform::QemuVirtMachine::HARTS;
-use crate::process::{Process, ProcessPollResult};
-use crate::riscv::s_csr::Exception as CPUException;
 use crate::trap::ThreadInterruptsStatus;
+
+use super::context_switch::ThreadContext;
+use super::process::{Process, ProcessPollResult};
 
 /// Kernel threads have their own context (callee-saved registers, sp, ra) + their own thread locals
 pub struct KernelThread {
@@ -142,28 +142,6 @@ impl CurrentProcessState {
     }
 }
 
-pub fn yield_to_scheduler() {
-    process_kernel_thread::yield_to_main(ProcessPollResult::Pending);
-}
-
-pub fn exit(exit_code: usize) -> ! {
-    // TODO: clean up process memory
-    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    process_kernel_thread::yield_to_main(ProcessPollResult::Completed(exit_code));
-    // will never return
-    println!("zombie");
-    loop {}
-}
-
-pub fn fault(exception: CPUException) -> ! {
-    // TODO: clean up process memory
-    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    process_kernel_thread::yield_to_main(ProcessPollResult::Failed(exception));
-    // will never return
-    println!("zombie");
-    loop {}
-}
-
 /// Utilities that make sense on any kernel thread
 pub mod current_thread {
     use super::{
@@ -194,10 +172,10 @@ pub mod current_thread {
 pub mod main_kernel_thread {
     use core::sync::atomic::{fence, Ordering};
 
-    use crate::context_switch::switch_hart_thread_context;
     use crate::memory::vm;
     use crate::trap::interrupts_off;
 
+    use super::super::context_switch::switch_hart_thread_context;
     use super::{
         current_thread, get_current_hart_exec_state, CurrentProcessState, Process,
         ProcessPollResult,
@@ -261,9 +239,6 @@ pub mod process_kernel_thread {
     use core::arch::asm;
     use core::sync::atomic::{fence, Ordering};
 
-    use crate::context_switch::{
-        supervisor_to_user_switch_and_sret, switch_hart_thread_context, Trapframe,
-    };
     use crate::kernel::get_hartid;
     use crate::memory::VirtualAddress;
     use crate::riscv::s_csr;
@@ -271,6 +246,9 @@ pub mod process_kernel_thread {
         activate_user_process_interrupt_handler, interrupts_enabled, interrupts_off,
     };
 
+    use super::super::context_switch::{
+        supervisor_to_user_switch_and_sret, switch_hart_thread_context, Trapframe,
+    };
     use super::{
         current_thread, get_current_hart_exec_state, CurrentProcessState, Process,
         ProcessPollResult,

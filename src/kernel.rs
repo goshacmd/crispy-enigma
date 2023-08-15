@@ -5,11 +5,11 @@ use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console;
+use crate::exec;
 use crate::kernel_allocator;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
 use crate::plic;
-use crate::scheduler;
 use crate::trap;
 use crate::uart::Uart;
 
@@ -86,7 +86,7 @@ pub extern "C" fn kmain() -> ! {
         plic::init_hart();
         println!("  PLIC initialized");
 
-        scheduler::init();
+        exec::init();
         println!("  process scheduler initialized");
 
         main_hart_signal_init_done();
@@ -104,5 +104,5 @@ pub extern "C" fn kmain() -> ! {
         println!("hart {} ready", hartid);
     }
 
-    scheduler::scheduler();
+    exec::scheduler();
 }

@@ -30,7 +30,6 @@ macro_rules! println
 
 mod allocator;
 mod console;
-mod context_switch;
 mod exec;
 mod kernel;
 mod kernel_allocator;
@@ -38,12 +37,9 @@ mod machine_entry;
 mod memory;
 mod platform;
 mod plic;
-mod process;
 mod program_loader;
 mod riscv;
-mod scheduler;
 mod spinlock;
-mod syscall;
 mod trap;
 mod uart;
 

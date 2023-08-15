@@ -1,0 +1,67 @@
+use core::mem::MaybeUninit;
+
+use crate::program_loader;
+use crate::riscv::s_csr::Exception as CPUException;
+
+pub mod context_switch;
+mod hart_exec_state;
+mod process;
+mod scheduler;
+pub mod syscall;
+
+use process::{create_process, ProcessPollResult};
+use scheduler::RoundRobinScheduler;
+
+pub use hart_exec_state::{
+    current_thread, main_kernel_thread, process_kernel_thread, KernelThread,
+};
+pub use process::Process;
+
+static mut SCHEDULER: MaybeUninit<RoundRobinScheduler> = MaybeUninit::uninit();
+fn get_scheduler() -> &'static RoundRobinScheduler {
+    unsafe { SCHEDULER.assume_init_mut() }
+}
+
+pub fn init() {
+    let scheduler = RoundRobinScheduler::new();
+    unsafe { SCHEDULER.write(scheduler) };
+    let scheduler = get_scheduler();
+
+    let (test_program_addr1, test_program_size1) = program_loader::load_test_program1();
+    scheduler
+        .add_process(create_process(test_program_addr1, test_program_size1))
+        .expect("could not schedule test program 1");
+
+    let (test_program_addr2, test_program_size2) = program_loader::load_test_program2();
+    scheduler
+        .add_process(create_process(test_program_addr2, test_program_size2))
+        .expect("could not schedule test program 2");
+}
+
+pub fn scheduler() -> ! {
+    let scheduler = get_scheduler();
+
+    scheduler.scheduler();
+}
+
+pub fn yield_to_scheduler() {
+    process_kernel_thread::yield_to_main(ProcessPollResult::Pending);
+}
+
+pub fn exit(exit_code: usize) -> ! {
+    // TODO: clean up process memory
+    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+    process_kernel_thread::yield_to_main(ProcessPollResult::Completed(exit_code));
+    // will never return
+    println!("zombie");
+    loop {}
+}
+
+pub fn fault(exception: CPUException) -> ! {
+    // TODO: clean up process memory
+    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+    process_kernel_thread::yield_to_main(ProcessPollResult::Failed(exception));
+    // will never return
+    println!("zombie");
+    loop {}
+}

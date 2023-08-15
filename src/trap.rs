@@ -2,21 +2,21 @@
 
 use core::arch::global_asm;
 
-use crate::context_switch::{
+use crate::exec::context_switch::{
     restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
     user_to_supervisor_switch,
 };
-use crate::exec::{self, current_thread, process_kernel_thread, yield_to_scheduler};
+use crate::exec::{
+    self, current_thread, process_kernel_thread, syscall::handle_syscall, yield_to_scheduler,
+};
 use crate::kernel::{get_hartid, get_uart};
 use crate::platform::QemuVirtMachine;
 use crate::plic;
-use crate::process;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},
     s_csr::{self, STrap},
 };
 use crate::spinlock::Spinlock;
-use crate::syscall::handle_syscall;
 
 pub fn init() {}
 

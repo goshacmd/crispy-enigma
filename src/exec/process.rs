@@ -1,9 +1,9 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use crate::context_switch::Trapframe;
-use crate::exec::KernelThread;
 use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
+
+use super::{context_switch::Trapframe, KernelThread};
 
 /// Represents the result of running a process for a single timeslice
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

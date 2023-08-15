@@ -7,12 +7,11 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-use crate::context_switch::Trapframe;
+use crate::exec::{context_switch::Trapframe, Process};
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
 };
-use crate::process::Process;
 use crate::riscv::s_csr;
 
 pub use super::paging::{AccessControl, Permissions};

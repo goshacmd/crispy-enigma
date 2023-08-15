@@ -344,9 +344,9 @@ macro_rules! user_to_supervisor_switch {
                 # save a0 as we'll now put trapframe addr into it
                 csrw sscratch, a0
             "#,
-            $crate::context_switch::load_trapframe_addr_into_a0!(),
-            $crate::context_switch::save_user_registers_in_trapframe!(),
-            $crate::context_switch::restore_kernel_gp!(),
+            $crate::exec::context_switch::load_trapframe_addr_into_a0!(),
+            $crate::exec::context_switch::save_user_registers_in_trapframe!(),
+            $crate::exec::context_switch::restore_kernel_gp!(),
         )
     };
 }
@@ -355,8 +355,8 @@ macro_rules! user_to_supervisor_switch {
 macro_rules! supervisor_to_user_switch_and_sret {
     () => {
         concat!(
-            $crate::context_switch::load_trapframe_addr_into_a0!(),
-            $crate::context_switch::restore_user_registers_from_trapframe!(),
+            $crate::exec::context_switch::load_trapframe_addr_into_a0!(),
+            $crate::exec::context_switch::restore_user_registers_from_trapframe!(),
             "sret"
         )
     };

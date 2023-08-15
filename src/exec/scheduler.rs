@@ -1,46 +1,18 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
-use core::mem::MaybeUninit;
 use core::ops::DerefMut;
 
-use crate::exec::main_kernel_thread;
 use crate::kernel::get_hartid;
-use crate::process::{
-    create_process, Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
-};
-use crate::program_loader;
 use crate::spinlock::Spinlock;
 use crate::trap;
 
+use super::main_kernel_thread;
+use super::process::{
+    Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
+};
+
 // WIP
 // TODO: kill processes on exceptions (& log?)
-
-static mut SCHEDULER: MaybeUninit<RoundRobinScheduler> = MaybeUninit::uninit();
-fn get_scheduler() -> &'static RoundRobinScheduler {
-    unsafe { SCHEDULER.assume_init_mut() }
-}
-
-pub fn init() {
-    let scheduler = RoundRobinScheduler::new();
-    unsafe { SCHEDULER.write(scheduler) };
-    let scheduler = get_scheduler();
-
-    let (test_program_addr1, test_program_size1) = program_loader::load_test_program1();
-    scheduler
-        .add_process(create_process(test_program_addr1, test_program_size1))
-        .expect("could not schedule test program 1");
-
-    let (test_program_addr2, test_program_size2) = program_loader::load_test_program2();
-    scheduler
-        .add_process(create_process(test_program_addr2, test_program_size2))
-        .expect("could not schedule test program 2");
-}
-
-pub fn scheduler() -> ! {
-    let scheduler = get_scheduler();
-
-    scheduler.scheduler();
-}
 
 #[derive(Copy, Clone, Debug)]
 pub enum ProcessCreationError {
