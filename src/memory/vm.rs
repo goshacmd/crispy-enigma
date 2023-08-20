@@ -202,6 +202,7 @@ impl Drop for ProcessPageTable {
 }
 
 /// Represents a segment of process address space
+// TODO: use Range type instead of start vpn+length
 struct MemorySegment {
     start_vpn: VPN,
     pages: usize,
@@ -311,6 +312,7 @@ impl ProcessVirtualMemory {
         Some(memory)
     }
 
+    // TODO: use slice type instead of addr+length?
     pub fn load_program_code(&mut self, program_start_addr: PhysicalAddress, program_lenth: usize) {
         assert!(program_lenth <= PAGE_SIZE); // FIXME once multiple code pages are supported
         let code_phys_addr = self
