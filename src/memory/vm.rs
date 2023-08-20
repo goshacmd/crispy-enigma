@@ -164,17 +164,6 @@ impl ProcessPageTable {
         }
     }
 
-    fn map_page(
-        &mut self,
-        vpn: VPN,
-        ppn: PPN,
-        permissions: Permissions,
-        access_control: AccessControl,
-    ) -> Result<(), AllocationError> {
-        self.page_table
-            .map_page(vpn, ppn, permissions, access_control)
-    }
-
     fn create_page(
         &mut self,
         vpn: VPN,
@@ -358,16 +347,6 @@ impl ProcessVirtualMemory {
     #[inline]
     pub fn trapframe_ptr(&self) -> *mut Trapframe {
         self.trapframe
-    }
-}
-
-/// Adds mapping of kernel virtual addresses inside process address space, accessible only by supervisor mode
-fn map_kernel_in_process_address_space(process_page_table: &mut RootPageTable) {
-    let kernel_page_table = get_kernel_page_table();
-    // start with 1; 0 is the only root-level entry that will be used by user process anyway
-    for i in 1..511 {
-        *process_page_table.page_table.nth(i).bits() =
-            *kernel_page_table.page_table.page_table.nth(i).bits();
     }
 }
 
