@@ -187,6 +187,12 @@ impl ProcessPageTable {
         Ok(page)
     }
 
+    #[inline]
+    fn virt_to_phys_addr(&self, virt_addr: VirtualAddress) -> Option<PhysicalAddress> {
+        self.page_table.virt_to_phys_addr(virt_addr)
+    }
+
+    #[inline]
     fn ppn(&self) -> PPN {
         self.page_table.ppn()
     }
@@ -202,16 +208,34 @@ impl Drop for ProcessPageTable {
     }
 }
 
+/// Represents a segment of process address space
+struct MemorySegment {
+    start_vpn: VPN,
+    pages: usize,
+}
+impl MemorySegment {
+    #[inline]
+    fn start_virt_addr(&self) -> VirtualAddress {
+        self.start_vpn.to_address()
+    }
+
+    #[inline]
+    fn end_virt_addr(&self) -> VirtualAddress {
+        self.start_vpn
+            .to_address()
+            .offset_by(PAGE_SIZE * self.pages - 1)
+    }
+}
+
 const CODE_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x2000_0000);
 const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
 pub struct ProcessVirtualMemory {
     page_table: ProcessPageTable,
-    code_phys_page: phys::PhysicalPage,
-    stack_phys_page: phys::PhysicalPage,
-    trapframe_phys_page: phys::PhysicalPage,
-    kernel_stack_phys_page: phys::PhysicalPage,
+    code_segment: MemorySegment,
+    stack_segment: MemorySegment,
+    kernel_stack_segment: MemorySegment,
+    trapframe: *mut Trapframe,
 }
-// TODO: free proces memory on drop? but do not remove kernel mapping subpages
 impl ProcessVirtualMemory {
     /// Initializes the address space for a process by:
     /// - allocating and mapping a program stack page
@@ -229,22 +253,30 @@ impl ProcessVirtualMemory {
         let mut page_table = ProcessPageTable::init()?;
 
         // code page
-        let code_phys_page = page_table
+        page_table
             .create_page(
                 CODE_START_VIRT_ADDR.vpn(),
                 Permissions::ReadExecute,
                 AccessControl::UserAccessible,
             )
             .ok()?;
+        let code_segment = MemorySegment {
+            start_vpn: CODE_START_VIRT_ADDR.vpn(),
+            pages: 1,
+        };
 
         // stack page
-        let stack_phys_page = page_table
+        page_table
             .create_page(
                 STACK_START_VIRT_ADDR.vpn(),
                 Permissions::ReadWrite,
                 AccessControl::UserAccessible,
             )
             .ok()?;
+        let stack_segment = MemorySegment {
+            start_vpn: STACK_START_VIRT_ADDR.vpn(),
+            pages: 1,
+        };
 
         // trapframe
         let trapframe_phys_page = page_table
@@ -256,21 +288,24 @@ impl ProcessVirtualMemory {
             .ok()?;
 
         // kernel thread stack
-        let kernel_stack_virt_addr = KERNEL_STACK_VIRT_ADDR;
-        let kernel_stack_phys_page = page_table
+        page_table
             .create_page(
-                kernel_stack_virt_addr.vpn(),
+                KERNEL_STACK_VIRT_ADDR.vpn(),
                 Permissions::ReadWrite,
                 AccessControl::SupervisorOnly,
             )
             .expect("could not map process's kernel thread stack page");
+        let kernel_stack_segment = MemorySegment {
+            start_vpn: KERNEL_STACK_VIRT_ADDR.vpn(),
+            pages: 1,
+        };
 
         let memory = ProcessVirtualMemory {
             page_table: page_table,
-            code_phys_page,
-            trapframe_phys_page,
-            stack_phys_page,
-            kernel_stack_phys_page,
+            code_segment,
+            stack_segment,
+            kernel_stack_segment,
+            trapframe: trapframe_phys_page.as_byte_ptr_mut().cast::<Trapframe>(),
         };
 
         // init trapframe
@@ -285,10 +320,14 @@ impl ProcessVirtualMemory {
 
     pub fn load_program_code(&mut self, program_start_addr: PhysicalAddress, program_lenth: usize) {
         assert!(program_lenth <= PAGE_SIZE); // FIXME once multiple code pages are supported
+        let code_phys_addr = self
+            .page_table
+            .virt_to_phys_addr(self.code_segment.start_virt_addr())
+            .expect("could not resolve code physical page");
         unsafe {
             core::ptr::copy(
                 program_start_addr.as_byte_ptr_mut(),
-                self.code_phys_page.as_byte_ptr_mut(),
+                code_phys_addr.as_byte_ptr_mut(),
                 program_lenth,
             );
         }
@@ -301,26 +340,24 @@ impl ProcessVirtualMemory {
 
     #[inline]
     pub fn code_start_virt_addr(&self) -> VirtualAddress {
-        CODE_START_VIRT_ADDR
+        self.code_segment.start_virt_addr()
     }
 
     /// returns the address of the logical start of the stack, which is the physical end of the stack, since stack grows downwards
     #[inline]
     pub fn stack_start_virt_addr(&self) -> VirtualAddress {
-        STACK_START_VIRT_ADDR.offset_by(PAGE_SIZE - 1)
+        self.stack_segment.end_virt_addr()
     }
 
     /// returns the address of the logical start of the kernel thread stack, which is the physical end of the stack, since stack grows downwards
     #[inline]
     pub fn kernel_stack_start_virt_addr(&self) -> VirtualAddress {
-        KERNEL_STACK_VIRT_ADDR.offset_by(PAGE_SIZE - 1)
+        self.kernel_stack_segment.end_virt_addr()
     }
 
     #[inline]
     pub fn trapframe_ptr(&self) -> *mut Trapframe {
-        self.trapframe_phys_page
-            .as_byte_ptr_mut()
-            .cast::<Trapframe>()
+        self.trapframe
     }
 }
 

@@ -159,6 +159,11 @@ impl VPN {
         VPN(addr.as_usize() >> 12)
     }
 
+    #[inline]
+    pub fn to_address(&self) -> VirtualAddress {
+        VirtualAddress::new(self.0 << 12)
+    }
+
     pub fn offset_by(&self, offset: usize) -> VPN {
         VPN(self.0 + offset)
     }
