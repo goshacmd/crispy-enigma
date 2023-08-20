@@ -190,8 +190,12 @@ impl Drop for ProcessPageTable {
     /// Deletes process data pages and page table pages
     fn drop(&mut self) {
         // Since the kernel is mapped into all process by adding entries that point to the same kernel page sub-tables, we do not want to delete these
-        // Entries 1..512 are for kernel, so we only want to recursively drop everything from the 0th top-level entry
+        // Entries 1..512 are for kernel (almost), so we only want to recursively drop everything from the 0th top-level entry as well as the ones for trapframe and kernel stack
         self.page_table.unmap_vpn2(0);
+        self.page_table
+            .unmap_vpn2(QemuVirtMachine::TRAPFRAME_VIRT_ADDR.vpn().index2() as usize);
+        self.page_table
+            .unmap_vpn2(QemuVirtMachine::KERNEL_STACK_VIRT_ADDR.vpn().index2() as usize);
         // Free the root page table frame itself
         phys::free(self.page_table.root_physical_page());
     }
