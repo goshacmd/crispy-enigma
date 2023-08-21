@@ -14,7 +14,7 @@ macro_rules! syscall_exit {
         };
     }
 
-const TEST_PROGRAM_SIZE: usize = PAGE_SIZE;
+const TEST_PROGRAM_SIZE: usize = 2048;
 
 mod test_program1 {
     use core::arch::asm;

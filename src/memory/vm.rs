@@ -4,7 +4,9 @@
 // TODO: wrapper types that indicate level of page table/page entry
 // TODO: rust-ify PageTable and PageTableEntry structs so that a relationship between them exists, so that we can free them/etc as we would other, normal data structures
 
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::{ptr, slice};
 
 use crate::exec::{context_switch::Trapframe, Process};
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
@@ -77,6 +79,12 @@ pub fn has_mapped_kernel() -> bool {
     s_csr::satp().mode() != s_csr::SatpMode::Bare
 }
 
+static mut KERNEL_ADDRESS_SPACE: MaybeUninit<KernelAddressSpace> = MaybeUninit::uninit();
+#[inline]
+fn get_kernel_address_space() -> &'static KernelAddressSpace {
+    unsafe { KERNEL_ADDRESS_SPACE.assume_init_ref() }
+}
+
 pub struct KernelAddressSpace {
     address_space: AddressSpace,
 }
@@ -143,13 +151,18 @@ impl KernelAddressSpace {
     }
 }
 
+#[derive(Copy, Clone, Debug)]
+enum CopyError {
+    OutOfRangePage,
+}
+
 struct ProcessAddressSpace {
     address_space: AddressSpace,
 }
 impl ProcessAddressSpace {
     /// Creates a page table for user process and maps kernel into upper half of process address space
     fn init() -> Option<Self> {
-        let mut address_space = AddressSpace::new().ok()?;
+        let address_space = AddressSpace::new().ok()?;
         let mut process_address_space = ProcessAddressSpace { address_space };
         process_address_space.map_kernel_in_process_address_space();
         Some(process_address_space)
@@ -175,6 +188,23 @@ impl ProcessAddressSpace {
         self.address_space
             .map_page(vpn, page.ppn(), permissions, access_control)?;
         Ok(page)
+    }
+
+    fn copy_pages_from_buf(&mut self, starting_at: VPN, buf: PhysicalBuf) -> Result<(), CopyError> {
+        for (page_idx, buf_slice) in buf.paged_iter().enumerate() {
+            let page_vpn = starting_at.offset_by(page_idx);
+            let dst_phys_addr = self
+                .virt_to_phys_addr(page_vpn.to_address())
+                .ok_or(CopyError::OutOfRangePage)?;
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    buf_slice.as_ptr(),
+                    dst_phys_addr.as_byte_ptr_mut(),
+                    buf_slice.len(),
+                );
+            }
+        }
+        Ok(())
     }
 
     #[inline]
@@ -224,6 +254,88 @@ impl MemorySegment {
     }
 }
 
+pub struct PhysicalBuf<'a> {
+    start_addr: PhysicalAddress,
+    len: usize,
+    _slice: PhantomData<&'a [u8]>,
+}
+impl<'a> PhysicalBuf<'a> {
+    pub fn from_start_addr_and_len(start_addr: PhysicalAddress, len: usize) -> PhysicalBuf<'a> {
+        PhysicalBuf {
+            start_addr,
+            len,
+            _slice: PhantomData,
+        }
+    }
+
+    fn as_memory_slice(&self) -> &[u8] {
+        unsafe { slice::from_raw_parts(self.start_addr.as_byte_ptr_mut(), self.len) }
+    }
+
+    fn size_in_pages(&self) -> usize {
+        let at_least = self.len / PAGE_SIZE;
+        let rem = self.len % PAGE_SIZE;
+        if rem == 0 {
+            at_least
+        } else {
+            at_least + 1
+        }
+    }
+
+    fn paged_iter(&'a self) -> impl Iterator<Item = &'a [u8]> + 'a {
+        PagedBufferIterator {
+            current_page: 0,
+            buf: &self,
+        }
+    }
+}
+
+struct PagedBufferIterator<'a> {
+    current_page: usize,
+    buf: &'a PhysicalBuf<'a>,
+}
+impl<'a> Iterator for PagedBufferIterator<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let current_page_idx = self.current_page;
+
+        if current_page_idx >= self.buf.size_in_pages() {
+            return None;
+        }
+
+        self.current_page += 1;
+
+        let remaining_len = self.buf.len - (PAGE_SIZE * current_page_idx);
+        // i.e. if the last page of the buffer, use actual remaining size
+        let content_len = if remaining_len >= PAGE_SIZE {
+            PAGE_SIZE
+        } else {
+            remaining_len
+        };
+
+        let slice = unsafe {
+            slice::from_raw_parts(
+                self.buf
+                    .start_addr
+                    .as_byte_ptr_mut()
+                    .add(current_page_idx * PAGE_SIZE),
+                content_len,
+            )
+        };
+        Some(slice)
+    }
+}
+
+pub struct Program<'a> {
+    code_buf: PhysicalBuf<'a>,
+}
+impl<'a> Program<'a> {
+    pub fn new(code_buf: PhysicalBuf<'a>) -> Program<'a> {
+        Program { code_buf }
+    }
+}
+
 const CODE_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x2000_0000);
 const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
 pub struct ProcessVirtualMemory {
@@ -237,11 +349,12 @@ impl ProcessVirtualMemory {
     /// Initializes the address space for a process by:
     /// - allocating and mapping a program stack page
     /// - allocating and mapping a program code page
+    /// - loading program code
     /// - allocating and mapping a trapframe page
     /// - allocating and mapping a kernel stack page
     /// - mapping kernel space into upper half of process address space
-    /// - initializes `sp` and `pc` of the trapframe
-    pub fn init() -> Option<ProcessVirtualMemory> {
+    /// - initializing `sp` and `pc` of the trapframe
+    pub fn new_with_program(program: Program) -> Option<ProcessVirtualMemory> {
         // TODO: support arbitrary program length
         // TODO: support customizable stack length
         // TODO: free any allocated pages on initialization error
@@ -249,17 +362,23 @@ impl ProcessVirtualMemory {
 
         let mut address_space = ProcessAddressSpace::init()?;
 
-        // code page
+        // code pages
+        let code_pages = program.code_buf.size_in_pages();
+        for code_pg_idx in 0..code_pages {
+            address_space
+                .create_page(
+                    CODE_START_VIRT_ADDR.vpn().offset_by(code_pg_idx),
+                    Permissions::ReadExecute,
+                    AccessControl::UserAccessible,
+                )
+                .ok()?;
+        }
         address_space
-            .create_page(
-                CODE_START_VIRT_ADDR.vpn(),
-                Permissions::ReadExecute,
-                AccessControl::UserAccessible,
-            )
+            .copy_pages_from_buf(CODE_START_VIRT_ADDR.vpn(), program.code_buf)
             .ok()?;
         let code_segment = MemorySegment {
             start_vpn: CODE_START_VIRT_ADDR.vpn(),
-            pages: 1,
+            pages: code_pages,
         };
 
         // stack page
@@ -315,22 +434,6 @@ impl ProcessVirtualMemory {
         Some(memory)
     }
 
-    // TODO: use slice type instead of addr+length?
-    pub fn load_program_code(&mut self, program_start_addr: PhysicalAddress, program_lenth: usize) {
-        assert!(program_lenth <= PAGE_SIZE); // FIXME once multiple code pages are supported
-        let code_phys_addr = self
-            .address_space
-            .virt_to_phys_addr(self.code_segment.start_virt_addr())
-            .expect("could not resolve code physical page");
-        unsafe {
-            core::ptr::copy(
-                program_start_addr.as_byte_ptr_mut(),
-                code_phys_addr.as_byte_ptr_mut(),
-                program_lenth,
-            );
-        }
-    }
-
     #[inline]
     pub fn page_table_ppn(&self) -> PPN {
         self.address_space.root_ppn()
@@ -357,12 +460,6 @@ impl ProcessVirtualMemory {
     pub fn trapframe_ptr(&self) -> *mut Trapframe {
         self.trapframe
     }
-}
-
-static mut KERNEL_ADDRESS_SPACE: MaybeUninit<KernelAddressSpace> = MaybeUninit::uninit();
-#[inline]
-fn get_kernel_address_space() -> &'static KernelAddressSpace {
-    unsafe { KERNEL_ADDRESS_SPACE.assume_init_ref() }
 }
 
 fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
