@@ -4,7 +4,6 @@
 // TODO: wrapper types that indicate level of page table/page entry
 // TODO: rust-ify PageTable and PageTableEntry structs so that a relationship between them exists, so that we can free them/etc as we would other, normal data structures
 
-use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use crate::exec::{context_switch::Trapframe, Process};
@@ -38,9 +37,9 @@ pub fn init() {
         "vm: page table entry size is not what was expected"
     );
 
-    let kernel_page_table = KernelRootPageTable::init();
+    let kernel_address_space = KernelAddressSpace::init();
     unsafe {
-        KERNEL_ROOT_PAGE_TABLE.write(kernel_page_table);
+        KERNEL_ADDRESS_SPACE.write(kernel_address_space);
     }
 }
 
@@ -54,7 +53,7 @@ pub fn activate_kernel_page_table() {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
         0,
-        get_kernel_page_table().page_table.ppn().value(),
+        get_kernel_address_space().root_ppn().value(),
     );
     s_csr::set_satp(satp);
 }
@@ -78,18 +77,18 @@ pub fn has_mapped_kernel() -> bool {
     s_csr::satp().mode() != s_csr::SatpMode::Bare
 }
 
-pub struct KernelRootPageTable {
-    page_table: RootPageTable,
+pub struct KernelAddressSpace {
+    address_space: AddressSpace,
 }
-impl KernelRootPageTable {
-    fn init() -> KernelRootPageTable {
-        let page = phys::zalloc().expect("vm: failed to allocate a page for kernel");
-        let mut kern_table = RootPageTable::from_physical_page(page);
+impl KernelAddressSpace {
+    fn init() -> Self {
+        let mut address_space =
+            AddressSpace::new().expect("vm: failed to allocate a page for kernel vm");
 
         // TODO: move set up of these mappings to `platform`, maybe?
         // Map memory-mapped IO devices to the very high virtual addresses
         // - UART registers (read & write)
-        kern_table
+        address_space
             .map_many_pages(
                 map_mmio_addr(QemuVirtMachine::UART0).vpn(),
                 QemuVirtMachine::UART0.ppn(),
@@ -100,7 +99,7 @@ impl KernelRootPageTable {
             .expect("vm: could not map UART region for the kernel");
 
         // - PLIC registers (read & write)
-        kern_table
+        address_space
             .map_many_pages(
                 map_mmio_addr(QemuVirtMachine::PLIC).vpn(),
                 QemuVirtMachine::PLIC.ppn(),
@@ -112,7 +111,7 @@ impl KernelRootPageTable {
 
         // Direct-map kernel code, data, and actual physical memory
         // - kernel text & executable (read & exec)
-        kern_table
+        address_space
             .map_many_pages(
                 map_physical_addr(QemuVirtMachine::KERNEL_START).vpn(),
                 QemuVirtMachine::KERNEL_START.ppn(),
@@ -123,7 +122,7 @@ impl KernelRootPageTable {
             .expect("vm: could not map kernel executable region for the kernel");
 
         // - the rest of the physical memory that we'll be using (read & write)
-        kern_table
+        address_space
             .map_many_pages(
                 map_physical_addr(QemuVirtMachine::TEXT_END()).vpn(),
                 QemuVirtMachine::TEXT_END().ppn(),
@@ -135,32 +134,34 @@ impl KernelRootPageTable {
 
         // TODO: other mappings? (other devices, kernel stack for each process, etc)
 
-        KernelRootPageTable {
-            page_table: kern_table,
-        }
+        KernelAddressSpace { address_space }
+    }
+
+    #[inline]
+    fn root_ppn(&self) -> PPN {
+        self.address_space.root_ppn()
     }
 }
 
-struct ProcessPageTable {
-    page_table: RootPageTable,
+struct ProcessAddressSpace {
+    address_space: AddressSpace,
 }
-impl ProcessPageTable {
+impl ProcessAddressSpace {
     /// Creates a page table for user process and maps kernel into upper half of process address space
-    fn init() -> Option<ProcessPageTable> {
-        let page_table_frame = phys::zalloc().ok()?;
-        let page_table = RootPageTable::from_physical_page(page_table_frame);
-        let mut process_page_table = ProcessPageTable { page_table };
-        process_page_table.map_kernel_in_process_address_space();
-        Some(process_page_table)
+    fn init() -> Option<Self> {
+        let mut address_space = AddressSpace::new().ok()?;
+        let mut process_address_space = ProcessAddressSpace { address_space };
+        process_address_space.map_kernel_in_process_address_space();
+        Some(process_address_space)
     }
 
     /// Adds mapping of kernel virtual addresses inside process address space, accessible only by supervisor mode
     fn map_kernel_in_process_address_space(&mut self) {
-        let kernel_page_table = get_kernel_page_table();
+        let kernel_page_table = get_kernel_address_space();
         // start with 1; 0 is the only root-level entry that will be used by user process anyway
         for i in 1..512 {
-            *self.page_table.page_table.nth(i).bits() =
-                *kernel_page_table.page_table.page_table.nth(i).bits();
+            *self.address_space.root.nth(i).bits() =
+                *kernel_page_table.address_space.root.nth(i).bits();
         }
     }
 
@@ -171,33 +172,35 @@ impl ProcessPageTable {
         access_control: AccessControl,
     ) -> Result<phys::PhysicalPage, AllocationError> {
         let page = phys::zalloc()?;
-        self.page_table
+        self.address_space
             .map_page(vpn, page.ppn(), permissions, access_control)?;
         Ok(page)
     }
 
     #[inline]
     fn virt_to_phys_addr(&self, virt_addr: VirtualAddress) -> Option<PhysicalAddress> {
-        self.page_table.virt_to_phys_addr(virt_addr)
+        self.address_space.virt_to_phys_addr(virt_addr)
     }
 
     #[inline]
-    fn ppn(&self) -> PPN {
-        self.page_table.ppn()
+    fn root_ppn(&self) -> PPN {
+        self.address_space.root_ppn()
     }
 }
-impl Drop for ProcessPageTable {
+impl Drop for ProcessAddressSpace {
     /// Deletes process data pages and page table pages
     fn drop(&mut self) {
         // Since the kernel is mapped into all process by adding entries that point to the same kernel page sub-tables, we do not want to delete these
-        // Entries 1..512 are for kernel (almost), so we only want to recursively drop everything from the 0th top-level entry as well as the ones for trapframe and kernel stack
-        self.page_table.unmap_vpn2(0);
-        self.page_table
-            .unmap_vpn2(QemuVirtMachine::TRAPFRAME_VIRT_ADDR.vpn().index2() as usize);
-        self.page_table
-            .unmap_vpn2(QemuVirtMachine::KERNEL_STACK_VIRT_ADDR.vpn().index2() as usize);
+        // So we only recursively delete VPN 2 entries (VPN 2) that do not overlap with kernel address space
+        let kernel_address_space = get_kernel_address_space();
+        for index in 0..512 {
+            if kernel_address_space.address_space.root.nth(index).valid() {
+                continue;
+            }
+            self.address_space.unmap_vpn2(index);
+        }
         // Free the root page table frame itself
-        phys::free(self.page_table.root_physical_page());
+        phys::free(self.address_space.root_physical_page());
     }
 }
 
@@ -224,7 +227,7 @@ impl MemorySegment {
 const CODE_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x2000_0000);
 const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
 pub struct ProcessVirtualMemory {
-    page_table: ProcessPageTable,
+    address_space: ProcessAddressSpace,
     code_segment: MemorySegment,
     stack_segment: MemorySegment,
     kernel_stack_segment: MemorySegment,
@@ -244,10 +247,10 @@ impl ProcessVirtualMemory {
         // TODO: free any allocated pages on initialization error
         // TODO: guard pages around process and kernel stacks?
 
-        let mut page_table = ProcessPageTable::init()?;
+        let mut address_space = ProcessAddressSpace::init()?;
 
         // code page
-        page_table
+        address_space
             .create_page(
                 CODE_START_VIRT_ADDR.vpn(),
                 Permissions::ReadExecute,
@@ -260,7 +263,7 @@ impl ProcessVirtualMemory {
         };
 
         // stack page
-        page_table
+        address_space
             .create_page(
                 STACK_START_VIRT_ADDR.vpn(),
                 Permissions::ReadWrite,
@@ -273,7 +276,7 @@ impl ProcessVirtualMemory {
         };
 
         // trapframe
-        let trapframe_phys_page = page_table
+        let trapframe_phys_page = address_space
             .create_page(
                 TRAPFRAME_VIRT_ADDR.vpn(),
                 Permissions::ReadWrite,
@@ -282,7 +285,7 @@ impl ProcessVirtualMemory {
             .ok()?;
 
         // kernel thread stack
-        page_table
+        address_space
             .create_page(
                 KERNEL_STACK_VIRT_ADDR.vpn(),
                 Permissions::ReadWrite,
@@ -295,7 +298,7 @@ impl ProcessVirtualMemory {
         };
 
         let memory = ProcessVirtualMemory {
-            page_table: page_table,
+            address_space,
             code_segment,
             stack_segment,
             kernel_stack_segment,
@@ -316,7 +319,7 @@ impl ProcessVirtualMemory {
     pub fn load_program_code(&mut self, program_start_addr: PhysicalAddress, program_lenth: usize) {
         assert!(program_lenth <= PAGE_SIZE); // FIXME once multiple code pages are supported
         let code_phys_addr = self
-            .page_table
+            .address_space
             .virt_to_phys_addr(self.code_segment.start_virt_addr())
             .expect("could not resolve code physical page");
         unsafe {
@@ -330,7 +333,7 @@ impl ProcessVirtualMemory {
 
     #[inline]
     pub fn page_table_ppn(&self) -> PPN {
-        self.page_table.ppn()
+        self.address_space.root_ppn()
     }
 
     #[inline]
@@ -356,10 +359,10 @@ impl ProcessVirtualMemory {
     }
 }
 
-static mut KERNEL_ROOT_PAGE_TABLE: MaybeUninit<KernelRootPageTable> = MaybeUninit::uninit();
+static mut KERNEL_ADDRESS_SPACE: MaybeUninit<KernelAddressSpace> = MaybeUninit::uninit();
 #[inline]
-fn get_kernel_page_table() -> &'static mut KernelRootPageTable {
-    unsafe { KERNEL_ROOT_PAGE_TABLE.assume_init_mut() }
+fn get_kernel_address_space() -> &'static KernelAddressSpace {
+    unsafe { KERNEL_ADDRESS_SPACE.assume_init_ref() }
 }
 
 fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
@@ -369,30 +372,52 @@ fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
     (to - from) / PAGE_SIZE
 }
 
-// TODO: maybe separate structure for kernel and process page tables?
-
-/// Level-2 (root) page table
-///
-/// Its methods only make sense at the root table level.
-/// Only this struct is exposed outside of `vm` module
+/// Address space holds the root-level (level 2) page table and exposes methods for interacting with the address space
 #[repr(transparent)]
-struct RootPageTable {
-    page_table: PageTable,
-    _physical_page: PhantomData<phys::PhysicalPage>,
+struct AddressSpace {
+    root: PageTable,
 }
-impl RootPageTable {
-    /// Initializes a page table from a given page by zeroing its contents
-    pub fn from_physical_page(mut phys_page: phys::PhysicalPage) -> RootPageTable {
-        phys_page.zero();
-        RootPageTable {
-            page_table: PageTable::from_physical_page(&phys_page),
-            _physical_page: PhantomData,
-        }
+impl AddressSpace {
+    /// Allocates a new physical page and initializes the root page table at it
+    fn new() -> Result<Self, phys::AllocationError> {
+        let phys_page = phys::zalloc()?;
+        Ok(AddressSpace {
+            root: PageTable::from_physical_page(&phys_page),
+        })
     }
 
     #[inline]
-    pub fn ppn(&self) -> PPN {
-        self.page_table.ppn()
+    fn root_ppn(&self) -> PPN {
+        self.root.ppn()
+    }
+
+    #[inline]
+    fn root_physical_page(&self) -> phys::PhysicalPage {
+        phys::PhysicalPage::from_memory_start_ptr(self.root.ppn().to_page_start_ptr())
+    }
+
+    fn virt_page_number_to_phys_page_number(&self, vpn: VPN) -> Option<PPN> {
+        // NOTE: this does not support leaf nodes at any level, only at level 0
+
+        let level1_table = self
+            .root
+            .get_subtable_for_vpn_segment(vpn.index2() as usize)?;
+        let level0_table = level1_table.get_subtable_for_vpn_segment(vpn.index1() as usize)?;
+        let level0_entry = level0_table.vpn_segment_entry(vpn.index0() as usize);
+        if !level0_entry.valid() || !level0_entry.is_leaf() {
+            return None;
+        }
+
+        Some(level0_entry.ppn())
+    }
+
+    /// Resolves virtual address to physical address
+    pub fn virt_to_phys_addr(&self, virt_addr: VirtualAddress) -> Option<PhysicalAddress> {
+        let ppn = self.virt_page_number_to_phys_page_number(virt_addr.vpn())?;
+        Some(PhysicalAddress::from_ppn_and_offset(
+            ppn,
+            virt_addr.offset(),
+        ))
     }
 
     /// Creates a single map mapping from `virt_addr` to `phys_addr` using `root` page table (allocated with `phys::alloc`).
@@ -404,15 +429,50 @@ impl RootPageTable {
         permissions: Permissions,
         access_control: AccessControl,
     ) -> Result<(), AllocationError> {
-        let mut level1_table = RootPageTable::create_subtable_for_vpn_segment_in_table(
-            &mut self.page_table,
-            vpn.index2() as usize,
-        )?;
-        let mut level0_table = RootPageTable::create_subtable_for_vpn_segment_in_table(
-            &mut level1_table,
-            vpn.index1() as usize,
-        )?;
-        RootPageTable::create_leaf_entry_for_vpn_segment(
+        fn get_or_create_subtable_for_vpn_segment(
+            table: &mut PageTable,
+            vpn_segment: usize,
+        ) -> Result<PageTable, phys::AllocationError> {
+            let mut entry_pointing_to_next_level_table = table.vpn_segment_entry(vpn_segment);
+
+            if entry_pointing_to_next_level_table.valid() {
+                Ok(entry_pointing_to_next_level_table
+                    .pointed_to_page_table()
+                    .expect("vm: cannot initialize subtable inside a valid leaf entry"))
+            } else {
+                let next_level_table_page = phys::zalloc()?;
+                entry_pointing_to_next_level_table
+                    .set_next_level_page_table_pointer(next_level_table_page.ppn());
+                Ok(entry_pointing_to_next_level_table
+                    .pointed_to_page_table()
+                    .unwrap())
+            }
+        }
+
+        fn create_leaf_entry_for_vpn_segment(
+            table: &mut PageTable,
+            vpn_segment: usize,
+            ppn: PPN,
+            permissions: Permissions,
+            access_control: AccessControl,
+        ) -> PageTableEntry {
+            let mut entry_pointing_to_next_level_table = table.vpn_segment_entry(vpn_segment);
+            if entry_pointing_to_next_level_table.valid() {
+                panic!("leaf entry is already pointing to a data page");
+            }
+            entry_pointing_to_next_level_table.set_data_page_pointer(
+                ppn,
+                permissions,
+                access_control,
+            );
+            entry_pointing_to_next_level_table
+        }
+
+        let mut level1_table =
+            get_or_create_subtable_for_vpn_segment(&mut self.root, vpn.index2() as usize)?;
+        let mut level0_table =
+            get_or_create_subtable_for_vpn_segment(&mut level1_table, vpn.index1() as usize)?;
+        create_leaf_entry_for_vpn_segment(
             &mut level0_table,
             vpn.index0() as usize,
             ppn,
@@ -460,18 +520,28 @@ impl RootPageTable {
     //                 .expect("could not find level 0 page table");
 
     //             for mut level0_entry in level0_table.valid_entries_iter_mut() {
-    //                 RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level0_entry);
+    //                 invalidate_entry_and_free_pointed_to_physical_page(&mut level0_entry);
     //             }
 
-    //             RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level1_entry);
+    //             invalidate_entry_and_free_pointed_to_physical_page(&mut level1_entry);
     //         }
 
-    //         RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level2_entry);
+    //         invalidate_entry_and_free_pointed_to_physical_page(&mut level2_entry);
     //     }
     // }
 
     fn unmap_vpn2(&mut self, vpn2: usize) {
-        let mut level2_entry = self.page_table.nth(vpn2);
+        fn invalidate_entry_and_free_pointed_to_physical_page(entry: &mut PageTableEntry) {
+            // TODO: freeing pages containing page tables vs pages containing data should probably go through different flows, or otherwise reflect ownership better
+            phys::free(
+                entry
+                    .pointed_to_physical_page()
+                    .expect("cannot free pointed physical page of an invalid page table entry"),
+            );
+            entry.set_valid(false);
+        }
+
+        let mut level2_entry = self.root.nth(vpn2);
         if level2_entry.valid() {
             let level1_table = &mut level2_entry
                 .pointed_to_page_table()
@@ -483,106 +553,24 @@ impl RootPageTable {
                     .expect("could not find level 0 page table");
 
                 for mut level0_entry in level0_table.valid_entries_iter_mut() {
-                    RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level0_entry);
+                    invalidate_entry_and_free_pointed_to_physical_page(&mut level0_entry);
                 }
 
-                RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level1_entry);
+                invalidate_entry_and_free_pointed_to_physical_page(&mut level1_entry);
             }
 
-            RootPageTable::invalidate_and_free_pointed_to_physical_page(&mut level2_entry)
+            invalidate_entry_and_free_pointed_to_physical_page(&mut level2_entry)
         }
-    }
-
-    fn root_physical_page(&self) -> phys::PhysicalPage {
-        phys::PhysicalPage::from_memory_start_ptr(self.page_table.ppn().to_page_start_ptr())
-    }
-
-    fn virt_page_number_to_phys_page_number(&self, vpn: VPN) -> Option<PPN> {
-        // NOTE: this does not support leaf nodes at any level, only at level 0
-
-        let level1_table = self
-            .page_table
-            .get_subtable_for_vpn_segment(vpn.index2() as usize)?;
-        let level0_table = level1_table.get_subtable_for_vpn_segment(vpn.index1() as usize)?;
-        let level0_entry = level0_table.vpn_segment_entry(vpn.index0() as usize);
-        if !level0_entry.valid() || !level0_entry.is_leaf() {
-            return None;
-        }
-
-        Some(level0_entry.ppn())
-    }
-
-    /// Resolves virtual address to physical address
-    pub fn virt_to_phys_addr(&self, virt_addr: VirtualAddress) -> Option<PhysicalAddress> {
-        let ppn = self.virt_page_number_to_phys_page_number(virt_addr.vpn())?;
-        Some(PhysicalAddress::from_ppn_and_offset(
-            ppn,
-            virt_addr.offset(),
-        ))
-    }
-
-    /// Init `n`th entry as a secondary-level page table (if not initialized already).
-    /// Will mark the entry as valid and make it point to a new page containing the new table
-    // TODO: refactor as a method, maybe? running into some issues with borrows when passing top-level page table here
-    fn create_subtable_for_vpn_segment_in_table(
-        table: &mut PageTable,
-        vpn_segment: usize,
-    ) -> Result<PageTable, phys::AllocationError> {
-        let mut entry = table.vpn_segment_entry(vpn_segment);
-
-        if entry.valid() {
-            return Ok(entry
-                .pointed_to_page_table()
-                .expect("vm: cannot initialize subtable inside a valid leaf entry"));
-        }
-
-        // Allocate a new, clear page
-        let page_res = phys::zalloc();
-        if let Err(err) = page_res {
-            return Err(err);
-        }
-        let page = page_res.unwrap();
-
-        entry.set_next_level_page_table_pointer(page.ppn());
-
-        Ok(entry.pointed_to_page_table().unwrap())
-    }
-
-    /// Free the physical page that this entry points to
-    fn invalidate_and_free_pointed_to_physical_page(entry: &mut PageTableEntry) {
-        // TODO: freeing pages containing page tables vs pages containing data should probably go through different flows, or otherwise reflect ownership better
-        phys::free(
-            entry
-                .pointed_to_physical_page()
-                .expect("cannot free pointed physical page of an invalid page table entry"),
-        );
-        entry.set_valid(false);
-    }
-
-    /// Init `n`th entry as an entry pointing to a data page (leaf entry).
-    /// Does not allocate the data page, instead it expects to receive the allocated page reference (PPN) as an argument
-    fn create_leaf_entry_for_vpn_segment(
-        table: &mut PageTable,
-        vpn_segment: usize,
-        ppn: PPN,
-        permissions: Permissions,
-        access_control: AccessControl,
-    ) -> PageTableEntry {
-        let mut entry = table.vpn_segment_entry(vpn_segment);
-
-        entry.set_data_page_pointer(ppn, permissions, access_control);
-
-        entry
     }
 }
 
 pub fn print_kernel_debug_info() {
-    let root = &get_kernel_page_table().page_table;
+    let root = &get_kernel_address_space().address_space.root;
 
     // FIXME: this can cause stack overflow
     println!("\npage table at: {:#x}", root.ppn().to_address());
     println!("- LEVEL 2");
-    for (sub2_idx, sub2_entry) in root.page_table.iter().enumerate() {
+    for (sub2_idx, sub2_entry) in root.iter().enumerate() {
         if !sub2_entry.valid() {
             continue;
         }
