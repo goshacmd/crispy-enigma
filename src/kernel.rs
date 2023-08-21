@@ -15,6 +15,9 @@ use crate::uart::Uart;
 
 // longer-run TODOs:
 // - testing
+//   unit-ish: allocators, etc
+//   integration/e2e
+// - audit/ensure that some struct's are never clone/copy (e.g. process, etc)
 
 // shorter term TODOs:
 // - heap memory allocator for kernel's own needs
