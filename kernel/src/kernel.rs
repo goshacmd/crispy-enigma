@@ -10,6 +10,7 @@ use crate::exec;
 use crate::kernel_allocator;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
+use crate::spinlock::Spinlock;
 use crate::trap;
 
 // longer-run TODOs:
@@ -41,8 +42,8 @@ pub fn get_uart() -> &'static Uart {
     unsafe { UART_SINGLETON.assume_init_mut() }
 }
 
-static mut VIRTIO_BLK_SINGLETON: MaybeUninit<VirtIOBlk> = MaybeUninit::uninit();
-pub fn get_virtio_blk() -> &'static VirtIOBlk {
+static mut VIRTIO_BLK_SINGLETON: MaybeUninit<Spinlock<VirtIOBlk>> = MaybeUninit::uninit();
+pub fn get_virtio_blk() -> &'static Spinlock<VirtIOBlk> {
     unsafe { VIRTIO_BLK_SINGLETON.assume_init_mut() }
 }
 
@@ -50,7 +51,7 @@ pub fn handle_uart0_interrupt() {
     get_uart().handle_interrupt()
 }
 pub fn handle_virtio0_interrupt() {
-    get_virtio_blk().handle_interrupt()
+    get_virtio_blk().lock().handle_interrupt()
 }
 
 // keeps track of whether hart 0 has finished initializing
@@ -99,8 +100,8 @@ pub extern "C" fn kmain() -> ! {
         plic::init_hart();
         println!("  PLIC initialized");
 
-        let virtio_blk = VirtIOBlk::init(QemuVirtMachine::UART0);
-        unsafe { VIRTIO_BLK_SINGLETON.write(virtio_blk) };
+        let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0);
+        unsafe { VIRTIO_BLK_SINGLETON.write(Spinlock::new(virtio_blk)) };
         println!("  block device initialized");
 
         exec::init();

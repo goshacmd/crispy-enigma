@@ -6,7 +6,7 @@ use bit_field::BitField;
 
 use crate::kernel::get_hartid;
 use crate::memory::PhysicalAddress;
-use crate::platform::QemuVirtMachine::{resolve_mmio_addr, PLIC, PLIC_UART_ID};
+use crate::platform::QemuVirtMachine::{resolve_mmio_addr, PLIC, PLIC_UART0_ID, PLIC_VIRTIO0_ID};
 
 const PRIORITY_REG: usize = 0x0; // set priority of particular interrupt source
 const PENDING_REG: usize = 0x1000; // has list of interrupts that have been triggered
@@ -18,8 +18,10 @@ const COMPLETE_REG: usize = 0x0020_0004; // (write) completes handling of a part
 // TODO: right now, this only supports devices 1-10, this should be extended to support more
 
 pub fn init_hart() {
-    enable(PLIC_UART_ID);
-    set_device_priority(PLIC_UART_ID, Priority::Prio1);
+    enable(PLIC_UART0_ID);
+    set_device_priority(PLIC_UART0_ID, Priority::Prio1);
+    enable(PLIC_VIRTIO0_ID);
+    set_device_priority(PLIC_VIRTIO0_ID, Priority::Prio1);
     // 0 will catch interrupts of all priorities
     set_hart_threshold(Threshold::Tsh0);
 }
