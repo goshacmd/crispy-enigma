@@ -4,12 +4,13 @@
 // TODO: wrapper types that indicate level of page table/page entry
 // TODO: rust-ify PageTable and PageTableEntry structs so that a relationship between them exists, so that we can free them/etc as we would other, normal data structures
 // TODO: large/huge pages can reduce the size of kernel mapping
+// TODO: flush TLB cache when modifying process page tables? (each hart has its own cache though)
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
 
-use crate::exec::{context_switch::Trapframe, Process};
+use crate::exec::{context_switch::Trapframe, Process, ProcessId};
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
@@ -65,11 +66,19 @@ pub fn activate_kernel_page_table() {
 pub fn activate_process_page_table(proc: &Process) {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
-        // TODO: pid (`u64`) might be larger than `asid`, should handle this somehow
-        proc.pid.as_u64(),
+        pid_to_vm_asid(proc.pid).0 as u64,
         proc.page_table_ppn().value(),
     );
     s_csr::set_satp(satp);
+}
+
+struct Asid(u16);
+fn pid_to_vm_asid(pid: ProcessId) -> Asid {
+    // TODO: pid (`u64`) might be larger than `asid` (`u16`), this should be handled somehow
+    if pid.as_u64() >= u16::MAX as u64 {
+        panic!("pid too large")
+    }
+    Asid(pid.as_u64() as u16)
 }
 
 pub fn has_mapped_kernel() -> bool {
