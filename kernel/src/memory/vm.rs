@@ -116,7 +116,7 @@ impl KernelAddressSpace {
 
         // TODO: move set up of these mappings to `platform`, maybe?
         // Map memory-mapped IO devices to the very high virtual addresses
-        // - UART registers (read & write)
+        // - UART MMIO registers (read & write)
         address_space
             .map_many_pages(
                 map_mmio_addr(QemuVirtMachine::UART0).vpn(),
@@ -127,7 +127,7 @@ impl KernelAddressSpace {
             )
             .expect("vm: could not map UART region for the kernel");
 
-        // - PLIC registers (read & write)
+        // - PLIC MMIO registers (read & write)
         address_space
             .map_many_pages(
                 map_mmio_addr(QemuVirtMachine::PLIC).vpn(),
@@ -137,6 +137,17 @@ impl KernelAddressSpace {
                 AccessControl::SupervisorOnly,
             )
             .expect("vm: could not map PLIC region for the kernel");
+
+        // - VIRTIO MMIO registers (read & write)
+        address_space
+            .map_many_pages(
+                map_mmio_addr(QemuVirtMachine::VIRTIO0).vpn(),
+                QemuVirtMachine::VIRTIO0.ppn(),
+                1,
+                Permissions::ReadWrite,
+                AccessControl::SupervisorOnly,
+            )
+            .expect("vm: could not map VirtIO region for the kernel");
 
         // Direct-map kernel code, data, and actual physical memory
         // - kernel text & executable (read & exec)

@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console;
-use crate::device::{plic, uart::Uart};
+use crate::device::{plic, uart::Uart, virtio_blk::VirtIOBlk};
 use crate::exec;
 use crate::kernel_allocator;
 use crate::memory;
@@ -41,6 +41,18 @@ pub fn get_uart() -> &'static Uart {
     unsafe { UART_SINGLETON.assume_init_mut() }
 }
 
+static mut VIRTIO_BLK_SINGLETON: MaybeUninit<VirtIOBlk> = MaybeUninit::uninit();
+pub fn get_virtio_blk() -> &'static VirtIOBlk {
+    unsafe { VIRTIO_BLK_SINGLETON.assume_init_mut() }
+}
+
+pub fn handle_uart0_interrupt() {
+    get_uart().handle_interrupt()
+}
+pub fn handle_virtio0_interrupt() {
+    get_virtio_blk().handle_interrupt()
+}
+
 // keeps track of whether hart 0 has finished initializing
 static MAIN_HART_INITIALIZED: AtomicBool = AtomicBool::new(false);
 #[inline]
@@ -57,8 +69,7 @@ pub extern "C" fn kmain() -> ! {
     let hartid = get_hartid();
 
     if hartid == 0 {
-        let mut uart = Uart::new(QemuVirtMachine::UART0);
-        uart.init();
+        let uart = Uart::init(QemuVirtMachine::UART0);
         unsafe { UART_SINGLETON.write(uart) };
 
         console::init(get_uart());
@@ -87,6 +98,10 @@ pub extern "C" fn kmain() -> ! {
 
         plic::init_hart();
         println!("  PLIC initialized");
+
+        let virtio_blk = VirtIOBlk::init(QemuVirtMachine::UART0);
+        unsafe { VIRTIO_BLK_SINGLETON.write(virtio_blk) };
+        println!("  block device initialized");
 
         exec::init();
         println!("  process scheduler initialized");

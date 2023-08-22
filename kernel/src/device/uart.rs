@@ -30,15 +30,17 @@ pub struct Uart {
 
 impl Uart {
     /// UART is memory-mapped, accepts base address of UART device in memory
-    pub fn new(base_address: PhysicalAddress) -> Uart {
-        Uart { base_address }
+    pub fn init(base_address: PhysicalAddress) -> Uart {
+        let uart = Uart { base_address };
+        uart.init_self();
+        uart
     }
 
     fn mem_ptr(&self) -> *mut u8 {
         resolve_mmio_addr(self.base_address).as_byte_ptr_mut()
     }
 
-    pub fn init(&self) {
+    fn init_self(&self) {
         let ptr = self.mem_ptr();
         unsafe {
             // Disable interrupts

@@ -10,7 +10,7 @@ use crate::exec::context_switch::{
 use crate::exec::{
     self, current_thread, process_kernel_thread, syscall::handle_syscall, yield_to_scheduler,
 };
-use crate::kernel::{get_hartid, get_uart};
+use crate::kernel::{get_hartid, handle_uart0_interrupt, handle_virtio0_interrupt};
 use crate::platform::QemuVirtMachine;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},
@@ -136,7 +136,8 @@ fn clock_interrupt() {
 fn handle_device_interrupt() {
     if let Some(interrupt) = plic::next() {
         match interrupt {
-            QemuVirtMachine::PLIC_UART_ID => get_uart().handle_interrupt(),
+            QemuVirtMachine::PLIC_UART0_ID => handle_uart0_interrupt(),
+            QemuVirtMachine::PLIC_VIRTIO0_ID => handle_virtio0_interrupt(),
             _ => println!("unknown PLIC interrupt: id {}", interrupt),
         }
 
