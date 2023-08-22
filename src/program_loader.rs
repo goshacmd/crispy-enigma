@@ -1,6 +1,6 @@
 // FIXME: get rid of this once user programs can be loaded from ELF on disk
 
-use crate::memory::{PhysicalAddress, PAGE_SIZE};
+use crate::memory::PhysicalAddress;
 
 macro_rules! syscall_print {
         ($x:expr) => {

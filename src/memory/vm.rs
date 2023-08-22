@@ -3,6 +3,7 @@
 
 // TODO: wrapper types that indicate level of page table/page entry
 // TODO: rust-ify PageTable and PageTableEntry structs so that a relationship between them exists, so that we can free them/etc as we would other, normal data structures
+// TODO: large/huge pages can reduce the size of kernel mapping
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -338,6 +339,8 @@ impl<'a> Program<'a> {
 
 const CODE_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x2000_0000);
 const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
+const STACK_SIZE_IN_PAGES: usize = 2;
+const KERNEL_STACK_SIZE_IN_PAGES: usize = 1;
 pub struct ProcessVirtualMemory {
     address_space: ProcessAddressSpace,
     code_segment: MemorySegment,
@@ -355,8 +358,6 @@ impl ProcessVirtualMemory {
     /// - mapping kernel space into upper half of process address space
     /// - initializing `sp` and `pc` of the trapframe
     pub fn new_with_program(program: Program) -> Option<ProcessVirtualMemory> {
-        // TODO: support arbitrary program length
-        // TODO: support customizable stack length
         // TODO: free any allocated pages on initialization error
         // TODO: guard pages around process and kernel stacks?
 
@@ -381,17 +382,19 @@ impl ProcessVirtualMemory {
             pages: code_pages,
         };
 
-        // stack page
-        address_space
-            .create_page(
-                STACK_START_VIRT_ADDR.vpn(),
-                Permissions::ReadWrite,
-                AccessControl::UserAccessible,
-            )
-            .ok()?;
+        // stack pages
+        for stack_pg_idx in 0..STACK_SIZE_IN_PAGES {
+            address_space
+                .create_page(
+                    STACK_START_VIRT_ADDR.vpn().offset_by(stack_pg_idx),
+                    Permissions::ReadWrite,
+                    AccessControl::UserAccessible,
+                )
+                .ok()?;
+        }
         let stack_segment = MemorySegment {
             start_vpn: STACK_START_VIRT_ADDR.vpn(),
-            pages: 1,
+            pages: STACK_SIZE_IN_PAGES,
         };
 
         // trapframe
@@ -404,16 +407,18 @@ impl ProcessVirtualMemory {
             .ok()?;
 
         // kernel thread stack
-        address_space
-            .create_page(
-                KERNEL_STACK_VIRT_ADDR.vpn(),
-                Permissions::ReadWrite,
-                AccessControl::SupervisorOnly,
-            )
-            .expect("could not map process's kernel thread stack page");
+        for kernel_stack_pg_idx in 0..KERNEL_STACK_SIZE_IN_PAGES {
+            address_space
+                .create_page(
+                    KERNEL_STACK_VIRT_ADDR.vpn().offset_by(kernel_stack_pg_idx),
+                    Permissions::ReadWrite,
+                    AccessControl::SupervisorOnly,
+                )
+                .ok()?;
+        }
         let kernel_stack_segment = MemorySegment {
             start_vpn: KERNEL_STACK_VIRT_ADDR.vpn(),
-            pages: 1,
+            pages: KERNEL_STACK_SIZE_IN_PAGES,
         };
 
         let memory = ProcessVirtualMemory {
