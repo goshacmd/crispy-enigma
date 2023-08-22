@@ -480,6 +480,30 @@ fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
     (to - from) / PAGE_SIZE
 }
 
+// TODO: better utils for iterating over indices of different levels given a range of VPNs
+
+/// Generates a range that covers all virtual page numbers that level 2 (top level) entry at `n`th index can address
+fn vpn_range_for_nth_level2_element(idx: usize) -> core::ops::Range<VPN> {
+    core::ops::Range {
+        start: vpn_from_level2_idx(idx),
+        end: vpn_from_level2_idx(idx + 1),
+    }
+}
+fn vpn_from_level2_idx(idx: usize) -> VPN {
+    let shift = 9 + 9;
+    VPN::from_value(idx >> shift)
+}
+/// Components is a tuple (start, end) where start and end are tuples of (level2_idx, level1_idx, level0_idx)
+fn vpn_range_to_components(range: core::ops::Range<VPN>) -> ((u64, u64, u64), (u64, u64, u64)) {
+    let start = range.start;
+    let end = range.end;
+
+    let start_tup = (start.index2(), start.index1(), start.index0());
+    let end_tup = (end.index2(), end.index1(), end.index0());
+
+    (start_tup, end_tup)
+}
+
 /// Address space holds the root-level (level 2) page table and exposes methods for interacting with the address space
 #[repr(transparent)]
 struct AddressSpace {

@@ -168,6 +168,10 @@ impl VPN {
         VPN(self.0 + offset)
     }
 
+    pub fn prev(&self) -> VPN {
+        VPN(self.0 - 1)
+    }
+
     #[inline]
     fn bits(&self) -> u64 {
         self.0 as u64
