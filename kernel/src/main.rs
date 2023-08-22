@@ -30,18 +30,17 @@ macro_rules! println
 
 mod allocator;
 mod console;
+mod device;
 mod exec;
 mod kernel;
 mod kernel_allocator;
 mod machine_entry;
 mod memory;
 mod platform;
-mod plic;
 mod program_loader;
 mod riscv;
 mod spinlock;
 mod trap;
-mod uart;
 
 // TODO: also call panic handler on machine interrupts due to illegal instructions in supervisor/kernel
 #[panic_handler]

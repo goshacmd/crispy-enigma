@@ -2,6 +2,7 @@
 
 use core::arch::global_asm;
 
+use crate::device::plic;
 use crate::exec::context_switch::{
     restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
     user_to_supervisor_switch,
@@ -11,7 +12,6 @@ use crate::exec::{
 };
 use crate::kernel::{get_hartid, get_uart};
 use crate::platform::QemuVirtMachine;
-use crate::plic;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},
     s_csr::{self, STrap},

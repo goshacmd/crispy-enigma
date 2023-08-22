@@ -5,13 +5,12 @@ use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console;
+use crate::device::{plic, uart::Uart};
 use crate::exec;
 use crate::kernel_allocator;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
-use crate::plic;
 use crate::trap;
-use crate::uart::Uart;
 
 // longer-run TODOs:
 // - testing

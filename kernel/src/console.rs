@@ -2,8 +2,8 @@
 
 // TODO: input
 
+use crate::device::uart::Uart;
 use crate::spinlock::Spinlock;
-use crate::uart::Uart;
 use core::fmt::Write;
 use core::mem::MaybeUninit;
 
