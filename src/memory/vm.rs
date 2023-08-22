@@ -86,6 +86,17 @@ fn get_kernel_address_space() -> &'static KernelAddressSpace {
     unsafe { KERNEL_ADDRESS_SPACE.assume_init_ref() }
 }
 
+/// Process and kernel address spaces are not supposed to cross over. This function returns level 2 indices of page entries that point to kernel subtables.
+fn kernel_level2_indices() -> impl Iterator<Item = usize> {
+    let kernel_address_space = get_kernel_address_space();
+    (0..512).filter(|idx| kernel_address_space.address_space.root.nth(*idx).valid())
+}
+/// Process and kernel address spaces are not supposed to cross over. This function returns level 2 indices of page entries that do not point to kernel subtables.
+fn non_kernel_level2_indices() -> impl Iterator<Item = usize> {
+    let kernel_address_space = get_kernel_address_space();
+    (0..512).filter(|idx| !kernel_address_space.address_space.root.nth(*idx).valid())
+}
+
 pub struct KernelAddressSpace {
     address_space: AddressSpace,
 }
@@ -172,8 +183,7 @@ impl ProcessAddressSpace {
     /// Adds mapping of kernel virtual addresses inside process address space, accessible only by supervisor mode
     fn map_kernel_in_process_address_space(&mut self) {
         let kernel_page_table = get_kernel_address_space();
-        // start with 1; 0 is the only root-level entry that will be used by user process anyway
-        for i in 1..512 {
+        for i in kernel_level2_indices() {
             *self.address_space.root.nth(i).bits() =
                 *kernel_page_table.address_space.root.nth(i).bits();
         }
@@ -223,11 +233,7 @@ impl Drop for ProcessAddressSpace {
     fn drop(&mut self) {
         // Since the kernel is mapped into all process by adding entries that point to the same kernel page sub-tables, we do not want to delete these
         // So we only recursively delete VPN 2 entries (VPN 2) that do not overlap with kernel address space
-        let kernel_address_space = get_kernel_address_space();
-        for index in 0..512 {
-            if kernel_address_space.address_space.root.nth(index).valid() {
-                continue;
-            }
+        for index in non_kernel_level2_indices() {
             self.address_space.unmap_vpn2(index);
         }
         // Free the root page table frame itself

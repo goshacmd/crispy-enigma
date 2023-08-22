@@ -10,7 +10,7 @@ use super::PAGE_SIZE;
 /// Physical page number
 ///
 /// PPN value is `address << 12` (aka / 4096). A separate struct is used to give meaning and distinguish from Address, etc
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PPN(usize);
 impl PPN {
     pub fn from_value(value: u64) -> PPN {
@@ -145,7 +145,7 @@ impl LowerHex for PhysicalAddress {
 }
 
 /// Virtual page number
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VPN(usize);
 impl VPN {
     pub fn from_value(virt_page_number: usize) -> VPN {
