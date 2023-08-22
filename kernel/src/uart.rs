@@ -96,7 +96,7 @@ impl Uart {
                 .add(LSR)
                 .read_volatile()
                 .get_bit(LSR_RETRIEVE_DATA_READY_BIT);
-            if (has_data) {
+            if has_data {
                 Some(ptr.add(RHR).read_volatile() as char)
             } else {
                 None

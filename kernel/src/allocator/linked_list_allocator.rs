@@ -4,7 +4,6 @@ use core::ptr;
 use core::slice;
 
 use crate::memory::PhysicalAddress;
-use crate::spinlock::Spinlock;
 
 use super::locked_heap_allocator::LockedHeapAllocator;
 
