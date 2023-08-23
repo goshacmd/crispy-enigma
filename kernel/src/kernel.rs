@@ -102,7 +102,10 @@ pub extern "C" fn kmain() -> ! {
 
         let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
         unsafe { VIRTIO_BLK_SINGLETON.write(Spinlock::new(virtio_blk)) };
-        println!("  block device initialized");
+        println!(
+            "  block device initialized (capacity = {} kb)",
+            get_virtio_blk().lock().capacity_kb()
+        );
 
         exec::init();
         println!("  process scheduler initialized");

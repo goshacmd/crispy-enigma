@@ -7,9 +7,10 @@
 
 use bit_field::BitField;
 use core::marker::PhantomData;
+use num_traits::{PrimInt, Unsigned};
 
 use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
-use crate::platform::QemuVirtMachine::{map_mmio_addr, resolve_mmio_addr};
+use crate::platform::QemuVirtMachine::resolve_mmio_addr;
 
 /// Allows to get `MmioPtr<S>` from `MmioPtr<T>` using `t.s` syntax
 macro_rules! map_field {
@@ -32,56 +33,123 @@ pub enum DeviceDiscoveryError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum DeviceInitError {
-    Discovery(DeviceDiscoveryError),
-    FeatureNegotiation,
+pub enum QueueInitError {
     Queue0InUse,
     Queue0Absent,
     MaxQueueTooShort,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceInitError {
+    Discovery(DeviceDiscoveryError),
+    FeatureNegotiation,
+    Queue(QueueInitError),
+}
+
 const QUEUE_SIZE: u32 = 8; // must be a power of two
 
 pub struct VirtIOBlk {
-    header: MmioPtr<VirtIOHeader>,
+    transport: VirtIOBlkMMIOTransport,
+    queue: VirtIOQueue,
+    capacity_kb: u64,
 }
 impl VirtIOBlk {
     pub fn init(base_addr: PhysicalAddress) -> Result<Self, DeviceInitError> {
-        let mut blk = VirtIOBlk {
-            header: MmioPtr(base_addr, PhantomData),
-        };
-        blk.init_self()?;
-        Ok(blk)
+        let mut transport = VirtIOBlkMMIOTransport::new(MmioPtr(base_addr, PhantomData))
+            .map_err(|err| DeviceInitError::Discovery(err))?;
+
+        let mut disable_features = BlockFeatures::empty();
+        disable_features.set(FeatureBit::RO, true);
+        disable_features.set(FeatureBit::SCSI, true);
+        disable_features.set(FeatureBit::CONFIG_WCE, true);
+        disable_features.set(FeatureBit::MQ, true);
+        disable_features.set(FeatureBit::ANY_LAYOUT, true);
+        disable_features.set(FeatureBit::RING_EVENT_IDX, true);
+        disable_features.set(FeatureBit::RING_INDIRECT_DESC, true);
+
+        transport
+            .begin_init(disable_features)
+            .map_err(|_| DeviceInitError::FeatureNegotiation)?;
+
+        let queue =
+            VirtIOQueue::new(&mut transport).map_err(|err| return DeviceInitError::Queue(err))?;
+
+        let capacity_kb = transport.capacity_kb();
+
+        Ok(VirtIOBlk {
+            transport,
+            queue,
+            capacity_kb,
+        })
     }
 
-    fn init_self(&mut self) -> Result<(), DeviceInitError> {
+    pub fn capacity_kb(&self) -> u64 {
+        self.capacity_kb
+    }
+
+    pub fn handle_interrupt(&self) {
         // TODO
+    }
+}
 
-        let header = self.header;
+struct VirtIOQueue {}
+impl VirtIOQueue {
+    fn new(transport: &mut VirtIOBlkMMIOTransport) -> Result<Self, QueueInitError> {
+        let header = transport.header;
 
+        // initialize queue 0
+        map_field!(header.queue_sel).write(0);
+        // ensure queue 0 is not in use
+        if map_field!(header.queue_ready).read() != 0 {
+            return Err(QueueInitError::Queue0InUse);
+        }
+
+        // check max queue size
+        let queue_num_max = map_field!(header.queue_num_max).read();
+        if queue_num_max == 0 {
+            return Err(QueueInitError::Queue0Absent);
+        }
+        if queue_num_max < QUEUE_SIZE {
+            return Err(QueueInitError::MaxQueueTooShort);
+        }
+
+        Ok(VirtIOQueue {})
+    }
+
+    fn number_of_pages_for_queue_struct_of_size(queue_size: u32) -> usize {
+        // TODO
+        3
+    }
+}
+
+struct VirtIOBlkMMIOTransport {
+    header: MmioPtr<VirtIOHeader>,
+}
+impl VirtIOBlkMMIOTransport {
+    fn new(header: MmioPtr<VirtIOHeader>) -> Result<Self, DeviceDiscoveryError> {
         if map_field!(header.magic).read() != VIRTIO_MAGIC {
-            return Err(DeviceInitError::Discovery(
-                DeviceDiscoveryError::MagicMismatch,
-            ));
+            return Err(DeviceDiscoveryError::MagicMismatch);
         }
 
         if map_field!(header.version).read() != VIRTIO_VERSION {
-            return Err(DeviceInitError::Discovery(
-                DeviceDiscoveryError::VersionMismatch,
-            ));
+            return Err(DeviceDiscoveryError::VersionMismatch);
         }
 
         if map_field!(header.device_id).read() != VIRTIO_BLK_DEV_ID {
-            return Err(DeviceInitError::Discovery(
-                DeviceDiscoveryError::DeviceIdMismatch,
-            ));
+            return Err(DeviceDiscoveryError::DeviceIdMismatch);
         }
 
         if map_field!(header.vendor_id).read() != VIRTIO_VENDOR {
-            return Err(DeviceInitError::Discovery(
-                DeviceDiscoveryError::VendorIdMismatch,
-            ));
+            return Err(DeviceDiscoveryError::VendorIdMismatch);
         }
+
+        Ok(VirtIOBlkMMIOTransport { header })
+    }
+
+    #[inline]
+    /// Returns Err() if feature negotiation failed
+    fn begin_init(&mut self, disable_features: BlockFeatures) -> Result<(), ()> {
+        let header = self.header;
 
         let mut status_reg = map_field!(header.status);
 
@@ -97,13 +165,7 @@ impl VirtIOBlk {
 
         // negotiate features
         let mut features = map_field!(header.device_features).read();
-        features.set(FeatureBit::RO, false);
-        features.set(FeatureBit::SCSI, false);
-        features.set(FeatureBit::CONFIG_WCE, false);
-        features.set(FeatureBit::MQ, false);
-        features.set(FeatureBit::ANY_LAYOUT, false);
-        features.set(FeatureBit::RING_EVENT_IDX, false);
-        features.set(FeatureBit::RING_INDIRECT_DESC, false);
+        features.disable(disable_features);
         map_field!(header.driver_features).write(features);
 
         // tell the device that feature negotiation is complete
@@ -112,37 +174,26 @@ impl VirtIOBlk {
 
         // re-read status to make sure that FEATURES_OK is still set
         if !status_reg.read().has(DeviceStatusBit::FEATURES_OK) {
-            return Err(DeviceInitError::FeatureNegotiation);
+            return Err(());
         }
 
-        // initialize queue 0
-        map_field!(header.queue_sel).write(0);
-        // ensure queue 0 is not in use
-        if map_field!(header.queue_ready).read() != 0 {
-            return Err(DeviceInitError::Queue0InUse);
-        }
-
-        // check max queue size
-        let queue_num_max = map_field!(header.queue_num_max).read();
-        if queue_num_max == 0 {
-            return Err(DeviceInitError::Queue0Absent);
-        }
-        if queue_num_max < QUEUE_SIZE {
-            return Err(DeviceInitError::MaxQueueTooShort);
-        }
-
-        let config = map_field!(header.config);
-        let capacity_sectors = map_field!(config.capacity_low).read() as u64
-            | (map_field!(config.capacity_high).read() as u64) << 32;
-        let capacity_kb = capacity_sectors / 2;
+        map_field!(header.legacy_guest_page_size).write(PAGE_SIZE as u32);
 
         Ok(())
-
-        // TODO: read capacity, etc
     }
 
-    pub fn handle_interrupt(&self) {
-        // TODO
+    #[inline]
+    fn config(&mut self) -> MmioPtr<BlkConfig> {
+        let header = self.header;
+        map_field!(header.config)
+    }
+
+    #[inline]
+    fn capacity_kb(&mut self) -> u64 {
+        let config = self.config();
+        let capacity_sectors = map_field!(config.capacity_low).read() as u64
+            | (map_field!(config.capacity_high).read() as u64) << 32;
+        capacity_sectors / 2
     }
 }
 
@@ -190,6 +241,25 @@ struct VirtIOHeader {
 struct BlkConfig {
     capacity_low: ReadOnly<u32>,
     capacity_high: ReadOnly<u32>,
+    size_max: ReadOnly<u32>,
+    seg_max: ReadOnly<u32>,
+    cylinders: ReadOnly<u16>,
+    heads: ReadOnly<u8>,
+    sectors: ReadOnly<u8>,
+    blk_size: ReadOnly<u32>,
+    physical_block_exp: ReadOnly<u8>,
+    alignment_offset: ReadOnly<u8>,
+    min_io_size: ReadOnly<u16>,
+    opt_io_size: ReadOnly<u32>,
+    writeback: ReadOnly<u8>,
+    __reserved1: [u8; 3],
+    max_discard_sectors: ReadOnly<u32>,
+    max_discard_seg: ReadOnly<u32>,
+    discard_sector_alignment: ReadOnly<u32>,
+    max_write_zeroes_sectors: ReadOnly<u32>,
+    max_write_zeroes_seg: ReadOnly<u32>,
+    write_zeroes_may_unmap: ReadOnly<u8>,
+    __reserved2: [u8; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -279,6 +349,12 @@ impl Into<usize> for FeatureBit {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
 struct BlockFeatures(u32);
+impl BlockFeatures {
+    #[inline]
+    fn empty() -> Self {
+        BlockFeatures(0)
+    }
+}
 impl BitSet<u32, FeatureBit> for BlockFeatures {
     #[inline]
     fn bits(&self) -> &u32 {
@@ -291,7 +367,11 @@ impl BitSet<u32, FeatureBit> for BlockFeatures {
     }
 }
 
-trait BitSet<Bits: BitField, BitEnum: Into<usize> + core::fmt::Debug> {
+trait BitSet<
+    Bits: PrimInt + Unsigned + BitField + core::ops::BitAnd<Bits, Output = Bits>,
+    BitEnum: Into<usize> + core::fmt::Debug,
+>
+{
     fn bits(&self) -> &Bits;
     fn bits_mut(&mut self) -> &mut Bits;
 
@@ -303,6 +383,14 @@ trait BitSet<Bits: BitField, BitEnum: Into<usize> + core::fmt::Debug> {
     #[inline]
     fn set(&mut self, bit: BitEnum, val: bool) {
         self.bits_mut().set_bit(bit.into(), val);
+    }
+
+    #[inline]
+    fn disable(&mut self, disabled_bitset: Self)
+    where
+        Self: Sized,
+    {
+        *self.bits_mut() = *self.bits() & !*disabled_bitset.bits()
     }
 }
 
