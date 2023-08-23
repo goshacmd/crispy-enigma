@@ -7,6 +7,7 @@
 
 use bit_field::BitField;
 use core::marker::PhantomData;
+use core::ptr::NonNull;
 use num_traits::{PrimInt, Unsigned};
 
 use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
@@ -18,6 +19,8 @@ macro_rules! map_field {
         $vol.map(|ptr| unsafe { core::ptr::addr_of_mut!((*ptr).$place) })
     }};
 }
+
+const SECTOR_SIZE: usize = 512;
 
 const VIRTIO_MAGIC: u32 = 0x74_72_69_76; // "triv" ("virt" in little-endian)
 const VIRTIO_VERSION: u32 = 2;
@@ -37,6 +40,7 @@ pub enum QueueInitError {
     Queue0InUse,
     Queue0Absent,
     MaxQueueTooShort,
+    QueueSizeNotPowerOfTwo(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,7 +50,7 @@ pub enum DeviceInitError {
     Queue(QueueInitError),
 }
 
-const QUEUE_SIZE: u32 = 8; // must be a power of two
+const QUEUE_SIZE: usize = 8; // must be a power of two
 
 pub struct VirtIOBlk {
     transport: VirtIOBlkMMIOTransport,
@@ -92,7 +96,14 @@ impl VirtIOBlk {
     }
 }
 
-struct VirtIOQueue {}
+struct VirtIOQueue {
+    // // pointer to array of descriptors. must be page size aligned
+    // desc: NonNull<[QueueDescriptior]>,
+    // // pointer to available ring. must be page size aligned
+    // avail: NonNull<AvailRing>,
+    // // pointer to used ring. must be page size aligned
+    // used: NonNull<UsedRing>,
+}
 impl VirtIOQueue {
     fn new(transport: &mut VirtIOBlkMMIOTransport) -> Result<Self, QueueInitError> {
         let header = transport.header;
@@ -109,15 +120,29 @@ impl VirtIOQueue {
         if queue_num_max == 0 {
             return Err(QueueInitError::Queue0Absent);
         }
-        if queue_num_max < QUEUE_SIZE {
+        if queue_num_max < QUEUE_SIZE as u32 {
             return Err(QueueInitError::MaxQueueTooShort);
         }
+        if !QUEUE_SIZE.is_power_of_two() {
+            return Err(QueueInitError::QueueSizeNotPowerOfTwo(QUEUE_SIZE));
+        }
 
-        Ok(VirtIOQueue {})
+        Ok(VirtIOQueue {
+            // FIXME: actually allocate these structures and use correct pointers to them
+            // desc: unsafe {
+            //     NonNull::new_unchecked(core::ptr::slice_from_raw_parts_mut(
+            //         core::ptr::null_mut(),
+            //         QUEUE_SIZE,
+            //     ))
+            // },
+            // avail: unsafe { NonNull::new_unchecked(core::ptr::null_mut()) },
+            // used: unsafe { NonNull::new_unchecked(core::ptr::null_mut()) },
+        })
     }
 
     fn number_of_pages_for_queue_struct_of_size(queue_size: u32) -> usize {
-        // TODO
+        // TODO: make this actually do something
+        // TODO: use `SIZE` when calculating
         3
     }
 }
@@ -191,9 +216,8 @@ impl VirtIOBlkMMIOTransport {
     #[inline]
     fn capacity_kb(&mut self) -> u64 {
         let config = self.config();
-        let capacity_sectors = map_field!(config.capacity_low).read() as u64
-            | (map_field!(config.capacity_high).read() as u64) << 32;
-        capacity_sectors / 2
+        let capacity_sectors = map_field!(config.capacity).read() as u64;
+        capacity_sectors * (SECTOR_SIZE as u64) / 1024
     }
 }
 
@@ -239,8 +263,7 @@ struct VirtIOHeader {
 
 #[repr(C)]
 struct BlkConfig {
-    capacity_low: ReadOnly<u32>,
-    capacity_high: ReadOnly<u32>,
+    capacity: ReadOnly<u64>,
     size_max: ReadOnly<u32>,
     seg_max: ReadOnly<u32>,
     cylinders: ReadOnly<u16>,
@@ -278,21 +301,25 @@ enum DeviceStatusBit {
     DEVICE_NEEDS_RESET = 6,
 }
 impl Into<usize> for DeviceStatusBit {
+    #[inline]
     fn into(self) -> usize {
         self as usize
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
 struct DeviceStatus(u32);
 impl DeviceStatus {
     #[inline]
     fn reset() -> Self {
-        DeviceStatus(0)
+        Self(0)
     }
 }
-impl BitSet<u32, DeviceStatusBit> for DeviceStatus {
+impl BitSet for DeviceStatus {
+    type Bits = u32;
+    type BitEnum = DeviceStatusBit;
+
     #[inline]
     fn bits(&self) -> &u32 {
         &self.0
@@ -341,21 +368,25 @@ enum FeatureBit {
     UNUSED = 30,
 }
 impl Into<usize> for FeatureBit {
+    #[inline]
     fn into(self) -> usize {
         self as usize
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
 struct BlockFeatures(u32);
 impl BlockFeatures {
     #[inline]
     fn empty() -> Self {
-        BlockFeatures(0)
+        Self(0)
     }
 }
-impl BitSet<u32, FeatureBit> for BlockFeatures {
+impl BitSet for BlockFeatures {
+    type Bits = u32;
+    type BitEnum = FeatureBit;
+
     #[inline]
     fn bits(&self) -> &u32 {
         &self.0
@@ -367,21 +398,140 @@ impl BitSet<u32, FeatureBit> for BlockFeatures {
     }
 }
 
-trait BitSet<
-    Bits: PrimInt + Unsigned + BitField + core::ops::BitAnd<Bits, Output = Bits>,
-    BitEnum: Into<usize> + core::fmt::Debug,
->
-{
-    fn bits(&self) -> &Bits;
-    fn bits_mut(&mut self) -> &mut Bits;
+#[repr(C)]
+struct BlkRequest {
+    req_type: BlqRequestType,
+    __reserved1: u32,
+    sector: u64,
+}
+
+// TODO: data buf type?
+
+#[repr(C)]
+struct BlkResponse {
+    status: BlkResponseStatus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u32)]
+enum BlqRequestType {
+    /// Read
+    IN = 0,
+    /// Write
+    OUT = 1,
+    /// Flush
+    FLUSH = 4,
+    /// Discard
+    DISCARD = 11,
+    /// Write zeroes
+    WRITE_ZEROES = 13,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+enum BlkResponseStatus {
+    OK = 0,
+    IOERR = 1,
+    UNSUPP = 2,
+    NOT_READY = 3, // can be any value other than the first 3
+}
+
+#[repr(transparent)]
+struct Addr(u64);
+
+#[repr(transparent)]
+struct DescrIdx(u16);
+
+#[repr(C, align(16))]
+struct QueueDescriptior {
+    addr: Addr,
+    len: u32,
+    flags: QueueDescriptorFlags,
+    next: DescrIdx, // index
+}
+
+#[repr(C)]
+/// Written by the driver, read by the device (except `idx` field)
+struct AvailRing {
+    /// always zero
+    flags: u16,
+    /// must not be modified by the driver
+    idx: DescrIdx,
+    ring: [DescrIdx; QUEUE_SIZE],
+    unused: u16,
+}
+
+#[repr(C)]
+/// Driver should only read this, never write
+struct UsedRing {
+    flags: u16,
+    idx: DescrIdx,
+    ring: [UsedElem; QUEUE_SIZE],
+}
+
+/// same value as DescrIdx, but represented as u32 instead of u16
+#[repr(transparent)]
+struct ElemId(u32);
+
+#[repr(C)]
+struct UsedElem {
+    id: ElemId,
+    len: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct QueueDescriptorFlags(u16);
+impl QueueDescriptorFlags {
+    #[inline]
+    fn empty() -> Self {
+        Self(0)
+    }
+}
+impl BitSet for QueueDescriptorFlags {
+    type Bits = u16;
+    type BitEnum = QueueDescriptorFlagBit;
 
     #[inline]
-    fn has(&self, bit: BitEnum) -> bool {
+    fn bits(&self) -> &u16 {
+        &self.0
+    }
+
+    #[inline]
+    fn bits_mut(&mut self) -> &mut u16 {
+        &mut self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum QueueDescriptorFlagBit {
+    NEXT = 0,
+    WRITE = 1,
+    INDIRECT = 2,
+}
+impl Into<usize> for QueueDescriptorFlagBit {
+    #[inline]
+    fn into(self) -> usize {
+        self as usize
+    }
+}
+
+// BitSet helpers
+
+trait BitSet {
+    type Bits: PrimInt + Unsigned + BitField + core::ops::BitAnd<Self::Bits, Output = Self::Bits>;
+    type BitEnum: Into<usize> + core::fmt::Debug;
+
+    fn bits(&self) -> &Self::Bits;
+    fn bits_mut(&mut self) -> &mut Self::Bits;
+
+    #[inline]
+    fn has(&self, bit: Self::BitEnum) -> bool {
         self.bits().get_bit(bit.into())
     }
 
     #[inline]
-    fn set(&mut self, bit: BitEnum, val: bool) {
+    fn set(&mut self, bit: Self::BitEnum, val: bool) {
         self.bits_mut().set_bit(bit.into(), val);
     }
 
