@@ -9,7 +9,7 @@ use bit_field::BitField;
 use core::marker::PhantomData;
 
 use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
-use crate::platform::QemuVirtMachine::resolve_mmio_addr;
+use crate::platform::QemuVirtMachine::{map_mmio_addr, resolve_mmio_addr};
 
 /// Allows to get `MmioPtr<S>` from `MmioPtr<T>` using `t.s` syntax
 macro_rules! map_field {
@@ -111,8 +111,7 @@ impl VirtIOBlk {
         status_reg.write(status);
 
         // re-read status to make sure that FEATURES_OK is still set
-        status = map_field!(header.status).read();
-        if !status.has(DeviceStatusBit::FEATURES_OK) {
+        if !status_reg.read().has(DeviceStatusBit::FEATURES_OK) {
             return Err(DeviceInitError::FeatureNegotiation);
         }
 
@@ -131,6 +130,11 @@ impl VirtIOBlk {
         if queue_num_max < QUEUE_SIZE {
             return Err(DeviceInitError::MaxQueueTooShort);
         }
+
+        let config = map_field!(header.config);
+        let capacity_sectors = map_field!(config.capacity_low).read() as u64
+            | (map_field!(config.capacity_high).read() as u64) << 32;
+        let capacity_kb = capacity_sectors / 2;
 
         Ok(())
 
@@ -179,9 +183,16 @@ struct VirtIOHeader {
     queue_device_high: WriteOnly<u32>,
     __reserved9: [u32; 21],
     config_generation: ReadOnly<u32>,
+    config: BlkConfig,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(C)]
+struct BlkConfig {
+    capacity_low: ReadOnly<u32>,
+    capacity_high: ReadOnly<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum DeviceStatusBit {
     /// Indicates that the OS found the device and recognized it as a valid virtio device
     ACKNOWLEDGE = 0,
@@ -213,12 +224,17 @@ impl DeviceStatus {
 }
 impl BitSet<u32, DeviceStatusBit> for DeviceStatus {
     #[inline]
-    fn bits(&self) -> u32 {
-        self.0
+    fn bits(&self) -> &u32 {
+        &self.0
+    }
+
+    #[inline]
+    fn bits_mut(&mut self) -> &mut u32 {
+        &mut self.0
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum FeatureBit {
     /// Device supports request barriers
     BARRIERS = 0,
@@ -265,13 +281,19 @@ impl Into<usize> for FeatureBit {
 struct BlockFeatures(u32);
 impl BitSet<u32, FeatureBit> for BlockFeatures {
     #[inline]
-    fn bits(&self) -> u32 {
-        self.0
+    fn bits(&self) -> &u32 {
+        &self.0
+    }
+
+    #[inline]
+    fn bits_mut(&mut self) -> &mut u32 {
+        &mut self.0
     }
 }
 
-trait BitSet<Bits: BitField, BitEnum: Into<usize>> {
-    fn bits(&self) -> Bits;
+trait BitSet<Bits: BitField, BitEnum: Into<usize> + core::fmt::Debug> {
+    fn bits(&self) -> &Bits;
+    fn bits_mut(&mut self) -> &mut Bits;
 
     #[inline]
     fn has(&self, bit: BitEnum) -> bool {
@@ -280,7 +302,7 @@ trait BitSet<Bits: BitField, BitEnum: Into<usize>> {
 
     #[inline]
     fn set(&mut self, bit: BitEnum, val: bool) {
-        self.bits().set_bit(bit.into(), val);
+        self.bits_mut().set_bit(bit.into(), val);
     }
 }
 
