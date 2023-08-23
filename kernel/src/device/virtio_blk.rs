@@ -8,7 +8,7 @@
 use bit_field::BitField;
 use core::marker::PhantomData;
 
-use crate::memory::PhysicalAddress;
+use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
 use crate::platform::QemuVirtMachine::resolve_mmio_addr;
 
 /// Allows to get `MmioPtr<S>` from `MmioPtr<T>` using `t.s` syntax
@@ -35,7 +35,12 @@ pub enum DeviceDiscoveryError {
 pub enum DeviceInitError {
     Discovery(DeviceDiscoveryError),
     FeatureNegotiation,
+    Queue0InUse,
+    Queue0Absent,
+    MaxQueueTooShort,
 }
+
+const QUEUE_SIZE: u32 = 8; // must be a power of two
 
 pub struct VirtIOBlk {
     header: MmioPtr<VirtIOHeader>,
@@ -111,6 +116,22 @@ impl VirtIOBlk {
             return Err(DeviceInitError::FeatureNegotiation);
         }
 
+        // initialize queue 0
+        map_field!(header.queue_sel).write(0);
+        // ensure queue 0 is not in use
+        if map_field!(header.queue_ready).read() != 0 {
+            return Err(DeviceInitError::Queue0InUse);
+        }
+
+        // check max queue size
+        let queue_num_max = map_field!(header.queue_num_max).read();
+        if queue_num_max == 0 {
+            return Err(DeviceInitError::Queue0Absent);
+        }
+        if queue_num_max < QUEUE_SIZE {
+            return Err(DeviceInitError::MaxQueueTooShort);
+        }
+
         Ok(())
 
         // TODO: read capacity, etc
@@ -175,6 +196,11 @@ enum DeviceStatusBit {
     /// Indicates that the device has experienced an error from which it can't recover
     DEVICE_NEEDS_RESET = 6,
 }
+impl Into<usize> for DeviceStatusBit {
+    fn into(self) -> usize {
+        self as usize
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -184,20 +210,11 @@ impl DeviceStatus {
     fn reset() -> Self {
         DeviceStatus(0)
     }
-
+}
+impl BitSet<u32, DeviceStatusBit> for DeviceStatus {
     #[inline]
     fn bits(&self) -> u32 {
         self.0
-    }
-
-    #[inline]
-    fn has(&self, bit: DeviceStatusBit) -> bool {
-        self.0.get_bit(bit as usize)
-    }
-
-    #[inline]
-    fn set(&mut self, bit: DeviceStatusBit, val: bool) {
-        self.0.set_bit(bit as usize, val);
     }
 }
 
@@ -237,24 +254,33 @@ enum FeatureBit {
     RING_EVENT_IDX = 29,
     UNUSED = 30,
 }
+impl Into<usize> for FeatureBit {
+    fn into(self) -> usize {
+        self as usize
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
 struct BlockFeatures(u32);
-impl BlockFeatures {
+impl BitSet<u32, FeatureBit> for BlockFeatures {
     #[inline]
     fn bits(&self) -> u32 {
         self.0
     }
+}
+
+trait BitSet<Bits: BitField, BitEnum: Into<usize>> {
+    fn bits(&self) -> Bits;
 
     #[inline]
-    fn has(&self, bit: FeatureBit) -> bool {
-        self.0.get_bit(bit as usize)
+    fn has(&self, bit: BitEnum) -> bool {
+        self.bits().get_bit(bit.into())
     }
 
     #[inline]
-    fn set(&mut self, bit: FeatureBit, val: bool) {
-        self.0.set_bit(bit as usize, val);
+    fn set(&mut self, bit: BitEnum, val: bool) {
+        self.bits().set_bit(bit.into(), val);
     }
 }
 
