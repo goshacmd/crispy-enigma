@@ -23,38 +23,95 @@ const VIRTIO_VERSION: u32 = 2;
 const VIRTIO_VENDOR: u32 = 0x554d4551;
 const VIRTIO_BLK_DEV_ID: u32 = 2;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceDiscoveryError {
+    MagicMismatch,
+    VersionMismatch,
+    DeviceIdMismatch,
+    VendorIdMismatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceInitError {
+    Discovery(DeviceDiscoveryError),
+    FeatureNegotiation,
+}
+
 pub struct VirtIOBlk {
     header: MmioPtr<VirtIOHeader>,
 }
 impl VirtIOBlk {
-    pub fn init(base_addr: PhysicalAddress) -> Self {
+    pub fn init(base_addr: PhysicalAddress) -> Result<Self, DeviceInitError> {
         let mut blk = VirtIOBlk {
             header: MmioPtr(base_addr, PhantomData),
         };
-        blk.init_self();
-        blk
+        blk.init_self()?;
+        Ok(blk)
     }
 
-    fn init_self(&mut self) {
+    fn init_self(&mut self) -> Result<(), DeviceInitError> {
         // TODO
 
         let header = self.header;
 
         if map_field!(header.magic).read() != VIRTIO_MAGIC {
-            panic!("could not find virtio disk, mismatching magic");
+            return Err(DeviceInitError::Discovery(
+                DeviceDiscoveryError::MagicMismatch,
+            ));
         }
 
         if map_field!(header.version).read() != VIRTIO_VERSION {
-            panic!("could not find virtio disk, mismatching version");
+            return Err(DeviceInitError::Discovery(
+                DeviceDiscoveryError::VersionMismatch,
+            ));
         }
 
         if map_field!(header.device_id).read() != VIRTIO_BLK_DEV_ID {
-            panic!("could not find virtio disk, mismatching device id");
+            return Err(DeviceInitError::Discovery(
+                DeviceDiscoveryError::DeviceIdMismatch,
+            ));
         }
 
         if map_field!(header.vendor_id).read() != VIRTIO_VENDOR {
-            panic!("could not find virtio disk, mismatching vendor id");
+            return Err(DeviceInitError::Discovery(
+                DeviceDiscoveryError::VendorIdMismatch,
+            ));
         }
+
+        let mut status_reg = map_field!(header.status);
+
+        // reset
+        let mut status = DeviceStatus::reset();
+        status_reg.write(status);
+        // acknowledge status bit
+        status.set(DeviceStatusBit::ACKNOWLEDGE, true);
+        status_reg.write(status);
+        // driver status bit
+        status.set(DeviceStatusBit::DRIVER, true);
+        status_reg.write(status);
+
+        // negotiate features
+        let mut features = map_field!(header.device_features).read();
+        features.set(FeatureBit::RO, false);
+        features.set(FeatureBit::SCSI, false);
+        features.set(FeatureBit::CONFIG_WCE, false);
+        features.set(FeatureBit::MQ, false);
+        features.set(FeatureBit::ANY_LAYOUT, false);
+        features.set(FeatureBit::RING_EVENT_IDX, false);
+        features.set(FeatureBit::RING_INDIRECT_DESC, false);
+        map_field!(header.driver_features).write(features);
+
+        // tell the device that feature negotiation is complete
+        status.set(DeviceStatusBit::FEATURES_OK, true);
+        status_reg.write(status);
+
+        // re-read status to make sure that FEATURES_OK is still set
+        status = map_field!(header.status).read();
+        if !status.has(DeviceStatusBit::FEATURES_OK) {
+            return Err(DeviceInitError::FeatureNegotiation);
+        }
+
+        Ok(())
 
         // TODO: read capacity, etc
     }
@@ -70,10 +127,10 @@ struct VirtIOHeader {
     version: ReadOnly<u32>,
     device_id: ReadOnly<u32>,
     vendor_id: ReadOnly<u32>,
-    device_features: ReadOnly<u32>,
+    device_features: ReadOnly<BlockFeatures>,
     device_features_sel: WriteOnly<u32>,
     __reserved1: [u32; 2],
-    driver_features: ReadOnly<u32>,
+    driver_features: WriteOnly<BlockFeatures>,
     driver_features_sel: WriteOnly<u32>,
     legacy_guest_page_size: WriteOnly<u32>,
     __reserved2: u32,
@@ -103,68 +160,101 @@ struct VirtIOHeader {
     config_generation: ReadOnly<u32>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum DeviceStatusBit {
+    /// Indicates that the OS found the device and recognized it as a valid virtio device
+    ACKNOWLEDGE = 0,
+    /// Indicates that the OS knows how to drive the device
+    DRIVER = 1,
+    /// Indicates that something went wrong and the OS gave up on the device
+    FAILED = 7,
+    /// Indicates that the driver has acknowledged all features and feature negotiation is complete
+    FEATURES_OK = 3,
+    /// Indicates that the driver is set up and ready to drive the device
+    DRIVER_OK = 2,
+    /// Indicates that the device has experienced an error from which it can't recover
+    DEVICE_NEEDS_RESET = 6,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
 struct DeviceStatus(u32);
 impl DeviceStatus {
     #[inline]
-    fn acknowledge(&self) -> bool {
-        self.0.get_bit(0)
+    fn reset() -> Self {
+        DeviceStatus(0)
     }
 
     #[inline]
-    fn set_acknowledge(&mut self, v: bool) {
-        self.0.set_bit(0, v);
+    fn bits(&self) -> u32 {
+        self.0
     }
 
     #[inline]
-    fn driver(&self) -> bool {
-        self.0.get_bit(1)
+    fn has(&self, bit: DeviceStatusBit) -> bool {
+        self.0.get_bit(bit as usize)
     }
 
     #[inline]
-    fn set_driver(&mut self, v: bool) {
-        self.0.set_bit(1, v);
+    fn set(&mut self, bit: DeviceStatusBit, val: bool) {
+        self.0.set_bit(bit as usize, val);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FeatureBit {
+    /// Device supports request barriers
+    BARRIERS = 0,
+    /// Maximum size of any single segment is in `size_max`
+    SIZE_MAX = 1,
+    /// Maximum number of segments in a request is in  `seg_max`
+    SEG_MAX = 2,
+    /// Disk-style geometry is specified in `geometry`
+    GEOMETRY = 4,
+    /// Device is read-only
+    RO = 5,
+    /// Block size of disk is in `blk_size`
+    BLK_SIZE = 6,
+    /// Device supports scsi packet commands
+    SCSI = 7,
+    /// Cache flush command support
+    FLUSH = 9,
+    /// Device exports information on optimal I/O alignment
+    TOPOLOGY = 10,
+    /// Device can toggle its cache between writeback and writethrough modes
+    CONFIG_WCE = 11,
+    /// Device supports multiqueue
+    MQ = 12,
+    /// Device can support discard command, maximum discard sectors size is in `max_discard_sectors` and maximum discard segment number is in `max_discard_seg`
+    DISCARD = 13,
+    /// Device can support write zeroes command, maximum write zeroes sectors size is in `max_write_zeroes_sectors` and maximum write zeroes segment number is in `max_write_zeroes_seg`
+    WRITE_ZEROES = 14,
+
+    // device independent
+    NOTIFY_ON_EMPTY = 24,
+    ANY_LAYOUT = 27,
+    RING_INDIRECT_DESC = 28,
+    RING_EVENT_IDX = 29,
+    UNUSED = 30,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+struct BlockFeatures(u32);
+impl BlockFeatures {
+    #[inline]
+    fn bits(&self) -> u32 {
+        self.0
     }
 
     #[inline]
-    fn failed(&self) -> bool {
-        self.0.get_bit(7)
+    fn has(&self, bit: FeatureBit) -> bool {
+        self.0.get_bit(bit as usize)
     }
 
     #[inline]
-    fn set_failed(&mut self, v: bool) {
-        self.0.set_bit(7, v);
-    }
-
-    #[inline]
-    fn features_ok(&self) -> bool {
-        self.0.get_bit(3)
-    }
-
-    #[inline]
-    fn set_features_ok(&mut self, v: bool) {
-        self.0.set_bit(3, v);
-    }
-
-    #[inline]
-    fn driver_ok(&self) -> bool {
-        self.0.get_bit(2)
-    }
-
-    #[inline]
-    fn set_driver_ok(&mut self, v: bool) {
-        self.0.set_bit(2, v);
-    }
-
-    #[inline]
-    fn device_needs_reset(&self) -> bool {
-        self.0.get_bit(6)
-    }
-
-    #[inline]
-    fn set_device_needs_reset(&mut self, v: bool) {
-        self.0.set_bit(6, v);
+    fn set(&mut self, bit: FeatureBit, val: bool) {
+        self.0.set_bit(bit as usize, val);
     }
 }
 
@@ -217,7 +307,7 @@ impl<T> Clone for MmioPtr<T> {
 
 impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadOnly<T>> {
     fn read(&self) -> T {
-        unsafe { self.as_ptr().cast::<T>().read_volatile() }
+        unsafe { self.as_ptr().cast::<T>().read_volatile().clone() }
     }
 }
 
@@ -229,7 +319,7 @@ impl<T: Copy> VolatileWritable<T> for MmioPtr<WriteOnly<T>> {
 
 impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadWrite<T>> {
     fn read(&self) -> T {
-        unsafe { self.as_ptr().cast::<T>().read_volatile() }
+        unsafe { self.as_ptr().cast::<T>().read_volatile().clone() }
     }
 }
 

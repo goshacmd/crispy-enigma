@@ -100,7 +100,7 @@ pub extern "C" fn kmain() -> ! {
         plic::init_hart();
         println!("  PLIC initialized");
 
-        let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0);
+        let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
         unsafe { VIRTIO_BLK_SINGLETON.write(Spinlock::new(virtio_blk)) };
         println!("  block device initialized");
 
