@@ -16,18 +16,20 @@ fn get_allocator() -> &'static mut PhysicalPageAllocator {
 
 /// Allocates a single 4096-byte page
 pub fn alloc() -> Result<PhysicalPage, AllocationError> {
-    get_allocator().alloc_page()
+    get_allocator().alloc_page(false)
 }
 
 pub fn alloc_block(count: usize) -> Result<PhysicalPageBlock, AllocationError> {
-    get_allocator().alloc_consecutive(count)
+    get_allocator().alloc_consecutive(count, false)
 }
 
 /// Allocates a single 4096-byte page and zeros its contents
 pub fn zalloc() -> Result<PhysicalPage, AllocationError> {
-    let mut page = alloc()?;
-    page.zero();
-    Ok(page)
+    get_allocator().alloc_page(true)
+}
+
+pub fn zalloc_block(count: usize) -> Result<PhysicalPageBlock, AllocationError> {
+    get_allocator().alloc_consecutive(count, true)
 }
 
 /// Frees a page

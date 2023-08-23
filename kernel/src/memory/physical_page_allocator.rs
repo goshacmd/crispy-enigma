@@ -94,13 +94,17 @@ impl PhysicalPageAllocator {
     }
 
     /// Allocate a new 4096-byte page
-    pub fn alloc_page(&mut self) -> Result<PhysicalPage, AllocationError> {
+    pub fn alloc_page(&mut self, zero: bool) -> Result<PhysicalPage, AllocationError> {
         // TODO: maybe shortcut implementation by calling `alloc_consecutive` with count=1
         let layout = unsafe { Layout::from_size_align_unchecked(1 * PAGE_SIZE, PAGE_SIZE) };
         let alloc_result = match self.inner_allocator.lock().alloc_chunk(layout) {
             Ok(mem_slice) => {
                 let mut page = PhysicalPage::from_memory_slice(mem_slice);
-                page.fill_with_junk(5);
+                if zero {
+                    page.zero()
+                } else {
+                    page.fill_with_junk(5);
+                }
                 Ok(page)
             }
             Err(_) => Err(AllocationError::NoMoreMemory),
@@ -113,13 +117,19 @@ impl PhysicalPageAllocator {
     pub fn alloc_consecutive(
         &mut self,
         count: usize,
+        zero: bool,
     ) -> Result<PhysicalPageBlock, AllocationError> {
         let layout = unsafe { Layout::from_size_align_unchecked(count * PAGE_SIZE, PAGE_SIZE) };
         let alloc_result = match self.inner_allocator.lock().alloc_chunk(layout) {
             Ok(mem_slice) => {
                 let mut first_page = PhysicalPage::from_memory_slice(mem_slice);
-                first_page.fill_with_junk(5); // FIXME: fill other pages in block, too
-                Ok(PhysicalPageBlock { first_page, count })
+                let mut block = PhysicalPageBlock { first_page, count };
+                if zero {
+                    block.zero();
+                } else {
+                    block.fill_with_junk(5);
+                }
+                Ok(block)
             }
             Err(_) => Err(AllocationError::NoMoreMemory),
         };
@@ -160,6 +170,18 @@ impl PhysicalPageBlock {
 
     pub fn end_addr(&self) -> PhysicalAddress {
         PhysicalAddress::new(self.ptr_end() as usize)
+    }
+
+    fn zero(&mut self) {
+        unsafe {
+            self.ptr_start().write_bytes(0, self.count);
+        }
+    }
+
+    fn fill_with_junk(&mut self, junk: u8) {
+        unsafe {
+            self.ptr_start().write_bytes(junk, self.count);
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 
 use bit_field::BitField;
 use core::marker::PhantomData;
+use core::mem::size_of;
 use core::ptr::NonNull;
 use num_traits::{PrimInt, Unsigned};
 
@@ -41,6 +42,7 @@ pub enum QueueInitError {
     Queue0Absent,
     MaxQueueTooShort,
     QueueSizeNotPowerOfTwo(usize),
+    AllocationError,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,6 +80,8 @@ impl VirtIOBlk {
         let queue =
             VirtIOQueue::new(&mut transport).map_err(|err| return DeviceInitError::Queue(err))?;
 
+        transport.finish_init();
+
         let capacity_kb = transport.capacity_kb();
 
         Ok(VirtIOBlk {
@@ -97,12 +101,12 @@ impl VirtIOBlk {
 }
 
 struct VirtIOQueue {
-    // // pointer to array of descriptors. must be page size aligned
-    // desc: NonNull<[QueueDescriptior]>,
-    // // pointer to available ring. must be page size aligned
-    // avail: NonNull<AvailRing>,
-    // // pointer to used ring. must be page size aligned
-    // used: NonNull<UsedRing>,
+    // pointer to array of descriptors. must be page size aligned
+    desc: NonNull<[QueueDescriptior]>,
+    // pointer to available ring. must be page size aligned
+    avail: NonNull<AvailRing>,
+    // pointer to used ring. must be page size aligned
+    used: NonNull<UsedRing>,
 }
 impl VirtIOQueue {
     fn new(transport: &mut VirtIOBlkMMIOTransport) -> Result<Self, QueueInitError> {
@@ -127,24 +131,75 @@ impl VirtIOQueue {
             return Err(QueueInitError::QueueSizeNotPowerOfTwo(QUEUE_SIZE));
         }
 
+        let (desc_bytes, avail_bytes, used_bytes) = Self::queue_struct_sizes();
+
+        // TODO: more optimal use of space instead of allocating entire pages for relatively small structures?
+
+        let desc_pages = pages_to_fit(desc_bytes);
+        let avail_pages = pages_to_fit(avail_bytes);
+        let used_pages = pages_to_fit(used_bytes);
+
+        let desc_block =
+            phys::zalloc_block(desc_pages).map_err(|_| QueueInitError::AllocationError)?;
+        let avail_block =
+            phys::zalloc_block(avail_pages).map_err(|_| QueueInitError::AllocationError)?;
+        let used_block =
+            phys::zalloc_block(used_pages).map_err(|_| QueueInitError::AllocationError)?;
+
+        let desc_ptr = desc_block
+            .addr()
+            .as_byte_ptr_mut()
+            .cast::<QueueDescriptior>();
+        let desc_slice_ptr = core::ptr::slice_from_raw_parts_mut(desc_ptr, QUEUE_SIZE);
+        let avail_ptr = avail_block.addr().as_byte_ptr_mut().cast::<AvailRing>();
+        let used_ptr = used_block.addr().as_byte_ptr_mut().cast::<UsedRing>();
+
+        let (desc_low, desc_high) = u64_to_low_high(desc_ptr as u64);
+        let (avail_low, avail_high) = u64_to_low_high(avail_ptr as u64);
+        let (used_low, used_high) = u64_to_low_high(used_ptr as u64);
+
+        map_field!(header.queue_desc_low).write(desc_low);
+        map_field!(header.queue_desc_high).write(desc_high);
+        map_field!(header.queue_driver_low).write(avail_low);
+        map_field!(header.queue_driver_high).write(avail_high);
+        map_field!(header.queue_device_low).write(used_low);
+        map_field!(header.queue_device_high).write(used_high);
+
+        map_field!(header.queue_num).write(QUEUE_SIZE as u32);
+        map_field!(header.queue_ready).write(1);
+
+        // TODO
+
         Ok(VirtIOQueue {
-            // FIXME: actually allocate these structures and use correct pointers to them
-            // desc: unsafe {
-            //     NonNull::new_unchecked(core::ptr::slice_from_raw_parts_mut(
-            //         core::ptr::null_mut(),
-            //         QUEUE_SIZE,
-            //     ))
-            // },
-            // avail: unsafe { NonNull::new_unchecked(core::ptr::null_mut()) },
-            // used: unsafe { NonNull::new_unchecked(core::ptr::null_mut()) },
+            desc: NonNull::new(desc_slice_ptr).unwrap(),
+            avail: NonNull::new(avail_ptr).unwrap(),
+            used: NonNull::new(used_ptr).unwrap(),
         })
     }
 
-    fn number_of_pages_for_queue_struct_of_size(queue_size: u32) -> usize {
-        // TODO: make this actually do something
-        // TODO: use `SIZE` when calculating
-        3
+    /// Returns byte sizes of `descriptors, available ring, used ring`
+    fn queue_struct_sizes() -> (usize, usize, usize) {
+        let desc = size_of::<QueueDescriptior>() * QUEUE_SIZE;
+        let avail = size_of::<AvailRing>() * QUEUE_SIZE;
+        let used = size_of::<UsedRing>() * QUEUE_SIZE;
+        (desc, avail, used)
     }
+}
+
+fn pages_to_fit(bytes: usize) -> usize {
+    bytes / PAGE_SIZE + {
+        if bytes % PAGE_SIZE == 0 {
+            0
+        } else {
+            1
+        }
+    }
+}
+
+fn u64_to_low_high(num: u64) -> (u32, u32) {
+    let low = num as u32;
+    let high = (num >> 32) as u32;
+    (low, high)
 }
 
 struct VirtIOBlkMMIOTransport {
@@ -205,6 +260,16 @@ impl VirtIOBlkMMIOTransport {
         map_field!(header.legacy_guest_page_size).write(PAGE_SIZE as u32);
 
         Ok(())
+    }
+
+    #[inline]
+    fn finish_init(&mut self) {
+        let header = self.header;
+
+        let mut status_reg = map_field!(header.status);
+        let mut status = status_reg.read();
+        status.set(DeviceStatusBit::DRIVER_OK, true);
+        status_reg.write(status);
     }
 
     #[inline]
@@ -433,7 +498,7 @@ enum BlkResponseStatus {
     OK = 0,
     IOERR = 1,
     UNSUPP = 2,
-    NOT_READY = 3, // can be any value other than the first 3
+    NOT_READY = 199, // can be any value other than the first 3
 }
 
 #[repr(transparent)]
