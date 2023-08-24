@@ -18,6 +18,6 @@ fn make_fs(path: PathBuf) {
     let mut img_file = fs::File::create(path).unwrap();
 
     for _byte_num in 0..FS_SIZE {
-        img_file.write_all('\0'.to_string().as_bytes()).unwrap();
+        img_file.write_all(&[2]).unwrap();
     }
 }

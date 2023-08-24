@@ -5,10 +5,12 @@
 //! https://osblog.stephenmarz.com/ch9.html
 //! https://github.com/rcore-os/virtio-drivers/blob/master/src/transport/mmio.rs
 
+use alloc::boxed::Box;
 use bit_field::BitField;
 use core::marker::PhantomData;
 use core::mem::size_of;
 use core::ptr::NonNull;
+use core::sync::atomic::{fence, Ordering};
 use num_traits::{PrimInt, Unsigned};
 
 use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
@@ -95,18 +97,49 @@ impl VirtIOBlk {
         self.capacity_kb
     }
 
-    // pub fn read_block(&mut self, sector_id: usize, buf: &[u8]) -> ReadResultToken {
-    //     assert!(buf.len() > 0);
-    //     assert!(buf.len() % SECTOR_SIZE == 0);
-    // }
+    pub fn request_read_block(&mut self, sector_id: u64, buf: &mut [u8]) -> ReadResultToken {
+        assert!(buf.len() > 0);
+        assert!(buf.len() % SECTOR_SIZE == 0);
 
-    pub fn handle_interrupt(&self) {
-        panic!("cannot handle virtio block interrupt");
+        self.queue
+            .add_block_request(
+                BlkRequest {
+                    req_type: BlqRequestType::In,
+                    __reserved1: 0,
+                    sector: sector_id,
+                },
+                buf,
+                &mut self.transport,
+            )
+            .unwrap();
+
+        println!("added to queue");
+
+        // FIXME:
+        ReadResultToken(1)
+    }
+
+    pub fn handle_interrupt(&mut self) {
+        fence(Ordering::SeqCst);
+
+        self.transport.ack_interrupt();
+
+        // TODO: detect which req caused the interrupt and handle that
+
+        let req_ptr = unsafe { (*self.queue.desc.as_ptr())[1].addr.0 } as *mut BlkRequest;
+        let req = unsafe { Box::from_raw(req_ptr) };
+        let buf_ptr = unsafe { (*self.queue.desc.as_ptr())[1].addr.0 } as *mut u8;
+        let resp_ptr = unsafe { (*self.queue.desc.as_ptr())[2].addr.0 } as *mut BlkResponse;
+        let resp = unsafe { Box::from_raw(resp_ptr) };
+        // let buf = unsafe { core::slice::from_raw_parts(buf_ptr, 512) };
+        println!("{:?} - {:02x}", resp.status, unsafe { buf_ptr.read() });
+
+        // panic!("cannot handle virtio block interrupt");
         // TODO
     }
 }
 
-struct ReadResultToken(u64);
+pub struct ReadResultToken(u64);
 
 struct VirtIOBlkQueue {
     // pointer to array of descriptors. must be page size aligned
@@ -218,6 +251,73 @@ impl VirtIOBlkQueue {
 
         Some((idx1, idx2, idx3))
     }
+
+    fn add_block_request(
+        &mut self,
+        req: BlkRequest,
+        buf: &mut [u8],
+        transport: &mut VirtIOBlkMMIOTransport,
+    ) -> Result<(), ()> {
+        let (id1, id2, id3) = self.alloc_3_desc_idx().ok_or(())?;
+
+        // TODO: since Box::leak is used, this memory needs to be freed when popping
+
+        let mut boxed_req = Box::leak(Box::new(req));
+        let req_addr = boxed_req as *mut BlkRequest as u64;
+        let req_desc = QueueDescriptior {
+            addr: Addr(req_addr),
+            len: size_of::<BlkRequest>() as u32,
+            flags: QueueDescriptorFlags::empty().add(QueueDescriptorFlagBit::Next),
+            next: id2,
+        };
+
+        // TODO: ownership of buf?
+        // TODO: refactor this
+
+        let buf_addr = buf.as_ptr() as *mut u8 as u64;
+        let buf_desc = QueueDescriptior {
+            addr: Addr(buf_addr),
+            len: buf.len() as u32,
+            flags: QueueDescriptorFlags::empty()
+                .add(QueueDescriptorFlagBit::Write)
+                .add(QueueDescriptorFlagBit::Next),
+            next: id3,
+        };
+
+        let mut boxed_resp = Box::leak(Box::new(BlkResponse {
+            status: BlkResponseStatus::NotReady,
+        }));
+        let resp_addr = boxed_resp as *mut _ as u64;
+        let resp_desc = QueueDescriptior {
+            addr: Addr(resp_addr),
+            len: size_of::<BlkResponse>() as u32,
+            flags: QueueDescriptorFlags::empty().add(QueueDescriptorFlagBit::Write),
+            next: DescrIdx(0),
+        };
+
+        unsafe {
+            (*self.desc.as_ptr())[id1.0 as usize] = req_desc;
+            (*self.desc.as_ptr())[id2.0 as usize] = buf_desc;
+            (*self.desc.as_ptr())[id3.0 as usize] = resp_desc;
+        }
+
+        unsafe {
+            let avail_idx = (*self.avail.as_ptr()).idx.0 as usize % (QUEUE_SIZE as usize);
+            (*self.avail.as_ptr()).ring[avail_idx] = id1;
+        }
+
+        fence(Ordering::SeqCst);
+
+        unsafe {
+            (*self.avail.as_ptr()).idx = RingIdx((*self.avail.as_ptr()).idx.0 + 1);
+        }
+
+        fence(Ordering::SeqCst);
+
+        transport.notify();
+
+        Ok(())
+    }
 }
 
 fn pages_to_fit(bytes: usize) -> usize {
@@ -323,6 +423,19 @@ impl VirtIOBlkMMIOTransport {
 
         map_field!(header.queue_num).write(size);
         map_field!(header.queue_ready).write(1);
+    }
+
+    #[inline]
+    fn notify(&mut self) {
+        let header = self.header;
+        map_field!(header.queue_notify).write(0);
+    }
+
+    #[inline]
+    fn ack_interrupt(&mut self) {
+        let header = self.header;
+        let interrupt_status = map_field!(header.interrupt_status).read();
+        map_field!(header.interrupt_ack).write(interrupt_status);
     }
 
     #[inline]
@@ -542,7 +655,7 @@ enum BlqRequestType {
     WriteZeroes = 13,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 enum BlkResponseStatus {
     Ok = 0,
@@ -572,8 +685,7 @@ struct QueueDescriptior {
 struct AvailRing {
     /// always zero
     flags: u16,
-    /// must not be modified by the driver
-    idx: DescrIdx,
+    idx: RingIdx,
     ring: [DescrIdx; QUEUE_SIZE],
     unused: u16,
 }
@@ -582,9 +694,13 @@ struct AvailRing {
 /// Driver should only read this, never write
 struct UsedRing {
     flags: u16,
-    idx: DescrIdx,
+    /// must not be modified by the driver
+    idx: RingIdx,
     ring: [UsedElem; QUEUE_SIZE],
 }
+
+#[repr(transparent)]
+struct RingIdx(u32);
 
 /// same value as DescrIdx, but represented as u32 instead of u16
 #[repr(transparent)]
@@ -650,6 +766,15 @@ trait BitSet {
     #[inline]
     fn set(&mut self, bit: Self::BitEnum, val: bool) {
         self.bits_mut().set_bit(bit.into(), val);
+    }
+
+    #[inline]
+    fn add(mut self, bit: Self::BitEnum) -> Self
+    where
+        Self: Sized,
+    {
+        self.set(bit, true);
+        self
     }
 
     #[inline]
