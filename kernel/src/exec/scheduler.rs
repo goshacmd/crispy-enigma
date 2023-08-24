@@ -46,7 +46,7 @@ impl RoundRobinScheduler {
         self.process_map
             .lock()
             .insert(pid, Arc::new(Spinlock::new(process)));
-        self.queue.lock().push_back(pid);
+        self.queue_process(pid);
         Ok(())
     }
 
@@ -57,7 +57,7 @@ impl RoundRobinScheduler {
         Some((pid, process.clone()))
     }
 
-    fn put_back(&self, pid: ProcessId) {
+    fn queue_process(&self, pid: ProcessId) {
         self.queue.lock().push_back(pid)
     }
 
@@ -113,8 +113,7 @@ impl RoundRobinScheduler {
                     }
                 }
 
-                // put it back on the queue
-                self.put_back(pid);
+                self.queue_process(pid);
             }
         }
     }

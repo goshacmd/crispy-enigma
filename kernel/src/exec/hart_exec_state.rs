@@ -212,6 +212,21 @@ pub mod main_kernel_thread {
         fence(Ordering::SeqCst);
     }
 
+    fn with_process<F>(process_ptr: *mut Process, f: F) -> ProcessPollResult
+    where
+        F: Fn() -> (),
+    {
+        set_current_process(process_ptr);
+        // TODO: asid management
+        vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
+
+        f();
+
+        let poll_result = pop_current_process();
+        vm::activate_kernel_page_table();
+        poll_result
+    }
+
     pub fn run_process_for_timeslice(process_ptr: *mut Process) -> ProcessPollResult {
         interrupts_off();
 
@@ -222,15 +237,9 @@ pub mod main_kernel_thread {
             }
         });
 
-        set_current_process(process_ptr);
-        vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
-
-        unsafe { switch_to_process_kernel_thread() };
-
-        let poll_result = pop_current_process();
-        vm::activate_kernel_page_table();
-
-        poll_result
+        with_process(process_ptr, || {
+            unsafe { switch_to_process_kernel_thread() };
+        })
     }
 }
 
