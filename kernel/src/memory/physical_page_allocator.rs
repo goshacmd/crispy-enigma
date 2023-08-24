@@ -90,7 +90,7 @@ impl PhysicalPageAllocator {
         let layout = unsafe { Layout::from_size_align_unchecked(1 * PAGE_SIZE, PAGE_SIZE) };
         self.inner_allocator
             .lock()
-            .free_chunk(page.to_mem_slice(), layout);
+            .free_chunk(page.as_mem_slice(), layout);
     }
 
     /// Allocate a new 4096-byte page
@@ -206,7 +206,7 @@ impl PhysicalPage {
         }
     }
 
-    fn to_mem_slice(&mut self) -> &mut [u8] {
+    fn as_mem_slice(&mut self) -> &mut [u8] {
         unsafe { slice::from_raw_parts_mut(self.mem_ptr.cast::<u8>(), PAGE_SIZE) }
     }
 

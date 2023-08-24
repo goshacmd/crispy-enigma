@@ -23,6 +23,7 @@ use crate::trap;
 // - heap memory allocator for kernel's own needs
 // - grow kernel's stack if needed?
 // - guard pages to detect kernel's own stack overflow
+// - fix clippy warns
 
 // immediate TODOs:
 // - alt: large/huge pages for easier kernel ID mapping and mapping of kernel in process's address space
@@ -34,7 +35,7 @@ use crate::trap;
 pub fn get_hartid() -> u8 {
     let hartid: u8;
     unsafe { asm!("mv {0}, tp", out(reg) hartid) }
-    return hartid;
+    hartid
 }
 
 static mut UART_SINGLETON: MaybeUninit<Uart> = MaybeUninit::uninit();

@@ -29,7 +29,7 @@ impl PPN {
     }
 
     pub fn to_address(&self) -> PhysicalAddress {
-        PhysicalAddress((self.0 << 12) as usize)
+        PhysicalAddress(self.0 << 12)
     }
 
     pub fn to_offset_address(&self, offset: u64) -> PhysicalAddress {

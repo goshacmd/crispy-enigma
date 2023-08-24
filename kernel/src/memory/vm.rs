@@ -204,7 +204,7 @@ impl ProcessAddressSpace {
     fn map_kernel_in_process_address_space(&mut self) {
         let kernel_page_table = get_kernel_address_space();
         for i in kernel_level2_indices() {
-            *self.address_space.root.nth(i).bits() =
+            *self.address_space.root.nth(i).bits_mut() =
                 *kernel_page_table.address_space.root.nth(i).bits();
         }
     }
@@ -312,7 +312,7 @@ impl<'a> PhysicalBuf<'a> {
     fn paged_iter(&'a self) -> impl Iterator<Item = &'a [u8]> + 'a {
         PagedBufferIterator {
             current_page: 0,
-            buf: &self,
+            buf: self,
         }
     }
 }
@@ -645,15 +645,12 @@ impl AddressSpace {
         access_control: AccessControl,
     ) -> Result<(), AllocationError> {
         for offset in 0..num_pages {
-            let result = self.map_page(
+            self.map_page(
                 base_vpn.offset_by(offset),
                 base_ppn.offset_by(offset),
                 permissions,
                 access_control,
-            );
-            if result.is_err() {
-                return result;
-            }
+            )?;
         }
         Ok(())
     }

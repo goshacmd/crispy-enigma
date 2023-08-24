@@ -71,7 +71,7 @@ pub fn sstatus() -> Sstatus {
     unsafe {
         asm!("csrr {v}, sstatus", v = out(reg) v);
     }
-    return Sstatus { bits: v };
+    Sstatus { bits: v }
 }
 #[inline]
 pub fn set_sstatus(sstatus: Sstatus) {
@@ -186,7 +186,7 @@ pub fn sepc() -> u64 {
     unsafe {
         asm!("csrr {v}, sepc", v = out(reg) v);
     }
-    return v;
+    v
 }
 #[inline]
 pub fn set_sepc(addr: u64) {
@@ -298,7 +298,7 @@ pub fn scause() -> Scause {
     unsafe {
         asm!("csrr {v}, scause", v = out(reg) v);
     }
-    return Scause { bits: v };
+    Scause { bits: v }
 }
 
 /// Supervisor trap value
@@ -308,7 +308,7 @@ pub fn stval() -> u64 {
     unsafe {
         asm!("csrr {v}, stval", v = out(reg) v);
     }
-    return v;
+    v
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -403,7 +403,7 @@ pub fn satp() -> Satp {
     unsafe {
         asm!("csrr {v}, satp", v = out(reg) v);
     }
-    return Satp { bits: v };
+    Satp { bits: v }
 }
 #[inline]
 pub fn set_satp(satp: Satp) {

@@ -84,7 +84,7 @@ extern "C" fn _machine_start() -> ! {
 
         // TODO: proper fn wrappers for these isntructions
         // FIXME: why is this needed?
-        asm!("csrw pmpaddr0, {addr}", "csrw pmpcfg0, {cfg}", addr =  in(reg) 0x3fffffffffffff as u64, cfg = in(reg) 0xf);
+        asm!("csrw pmpaddr0, {addr}", "csrw pmpcfg0, {cfg}", addr =  in(reg) 0x3fffffffffffff_u64, cfg = in(reg) 0xf);
 
         let hartid = m_csr::mhartid();
         // save hartid into `tp` register for use in supervisor mode
@@ -176,7 +176,7 @@ _machine_timer_handler:
 "
 );
 extern "C" {
-    fn _machine_timer_handler() -> ();
+    fn _machine_timer_handler();
 }
 
 const CLINT_MTIMECMP_OFFSET: usize = 0x4000;

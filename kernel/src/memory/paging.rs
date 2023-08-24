@@ -138,12 +138,17 @@ impl PageTableEntry {
     }
 
     #[inline]
-    pub fn bits(&self) -> &mut u64 {
+    pub fn bits(&self) -> &u64 {
+        unsafe { self.mem_ptr.as_ref().unwrap() }
+    }
+
+    #[inline]
+    pub fn bits_mut(&mut self) -> &mut u64 {
         unsafe { self.mem_ptr.as_mut().unwrap() }
     }
 
     pub fn set_next_level_page_table_pointer(&mut self, ppn: PPN) {
-        *self.bits() = 0;
+        *self.bits_mut() = 0;
         self.set_ppn(ppn);
         self.set_valid(true);
     }
@@ -154,7 +159,7 @@ impl PageTableEntry {
         permissions: Permissions,
         access_control: AccessControl,
     ) {
-        *self.bits() = 0;
+        *self.bits_mut() = 0;
         self.set_ppn(ppn);
         self.set_permissions(permissions);
         self.set_access_control(access_control);
@@ -168,7 +173,7 @@ impl PageTableEntry {
 
     #[inline]
     pub fn set_valid(&mut self, v: bool) {
-        self.bits().set_bit(0, v);
+        self.bits_mut().set_bit(0, v);
     }
 
     #[inline]
@@ -178,7 +183,7 @@ impl PageTableEntry {
 
     #[inline]
     pub fn set_permissions(&mut self, p: Permissions) {
-        self.bits().set_bits(1..4, p.to_bits());
+        self.bits_mut().set_bits(1..4, p.to_bits());
     }
 
     #[inline]
@@ -199,8 +204,8 @@ impl PageTableEntry {
     // bit 4 is true when the entry is user-accessible
     pub fn set_access_control(&mut self, v: AccessControl) {
         match v {
-            AccessControl::SupervisorOnly => self.bits().set_bit(4, false),
-            AccessControl::UserAccessible => self.bits().set_bit(4, true),
+            AccessControl::SupervisorOnly => self.bits_mut().set_bit(4, false),
+            AccessControl::UserAccessible => self.bits_mut().set_bit(4, true),
         };
     }
 
@@ -211,7 +216,7 @@ impl PageTableEntry {
 
     #[inline]
     pub fn set_global(&mut self, v: bool) {
-        self.bits().set_bit(5, v);
+        self.bits_mut().set_bit(5, v);
     }
 
     #[inline]
@@ -221,7 +226,7 @@ impl PageTableEntry {
 
     #[inline]
     pub fn set_accessed(&mut self, v: bool) {
-        self.bits().set_bit(6, v);
+        self.bits_mut().set_bit(6, v);
     }
 
     #[inline]
@@ -231,7 +236,7 @@ impl PageTableEntry {
 
     #[inline]
     pub fn set_dirty(&mut self, v: bool) {
-        self.bits().set_bit(7, v);
+        self.bits_mut().set_bit(7, v);
     }
 
     #[inline]
@@ -243,7 +248,7 @@ impl PageTableEntry {
     #[inline]
     /// These bits are not interpreted by the CPU, supervisor is free to use them however
     pub fn set_supervisor_bits(&mut self, v: u64) {
-        self.bits().set_bits(8..11, v);
+        self.bits_mut().set_bits(8..11, v);
     }
 
     #[inline]
@@ -254,7 +259,7 @@ impl PageTableEntry {
 
     #[inline]
     pub fn set_ppn(&mut self, ppn: PPN) {
-        self.bits().set_bits(10..54, ppn.value());
+        self.bits_mut().set_bits(10..54, ppn.value());
     }
 
     /// Get the physical page that this table entry points to.

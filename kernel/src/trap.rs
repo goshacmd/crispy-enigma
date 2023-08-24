@@ -79,7 +79,7 @@ where
     pause_interrupts();
     let ret = f();
     unpause_interrupts();
-    return ret;
+    ret
 }
 
 /// If possible, prefer `without_interrupts`.
@@ -263,8 +263,8 @@ _x:
 "
 );
 extern "C" {
-    fn _supervisor_kernel_interrupt_handler() -> ();
-    fn _supervisor_user_interrupt_handler() -> ();
+    fn _supervisor_kernel_interrupt_handler();
+    fn _supervisor_user_interrupt_handler();
 }
 #[inline]
 fn addr_of_asm_kernel_interrupt_handler() -> u64 {

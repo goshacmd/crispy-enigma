@@ -10,7 +10,7 @@ pub unsafe fn mhartid() -> u64 {
     unsafe {
         asm!("csrr {v}, mhartid", v = out(reg) v);
     }
-    return v;
+    v
 }
 
 /// Machine previous privilege mode
@@ -147,7 +147,7 @@ pub unsafe fn mstatus() -> Mstatus {
     unsafe {
         asm!("csrr {v}, mstatus", v = out(reg) v);
     }
-    return Mstatus { bits: v };
+    Mstatus { bits: v }
 }
 #[inline]
 pub unsafe fn set_mstatus(mstatus: Mstatus) {
@@ -223,7 +223,7 @@ pub unsafe fn mtvec() -> Tvec {
     unsafe {
         asm!("csrr {v}, mtvec", v = out(reg) v);
     }
-    return Tvec { bits: v };
+    Tvec { bits: v }
 }
 #[inline]
 pub unsafe fn set_mtvec(mtvec: Tvec) {
@@ -374,7 +374,7 @@ pub unsafe fn mscratch() -> u64 {
     unsafe {
         asm!("csrr {v}, mscratch", v = out(reg) v);
     }
-    return v;
+    v
 }
 #[inline]
 pub unsafe fn set_mscratch(val: u64) {
@@ -390,7 +390,7 @@ pub unsafe fn mepc() -> u64 {
     unsafe {
         asm!("csrr {v}, mepc", v = out(reg) v);
     }
-    return v;
+    v
 }
 #[inline]
 pub unsafe fn set_mepc(addr: u64) {

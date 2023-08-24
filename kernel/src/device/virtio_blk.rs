@@ -77,8 +77,8 @@ impl VirtIOBlk {
             .begin_init(disable_features)
             .map_err(|_| DeviceInitError::FeatureNegotiation)?;
 
-        let queue = VirtIOBlkQueue::new(&mut transport)
-            .map_err(|err| return DeviceInitError::Queue(err))?;
+        let queue =
+            VirtIOBlkQueue::new(&mut transport).map_err(|err| DeviceInitError::Queue(err))?;
 
         transport.finish_init();
 
@@ -190,7 +190,7 @@ impl VirtIOBlkQueue {
     }
 
     fn free_desc_idx(&mut self, idx: DescrIdx) {
-        if self.free[idx.0 as usize] == false {
+        if !self.free[idx.0 as usize] {
             self.free_count += 1;
             self.free[idx.0 as usize] = true;
         }
@@ -310,9 +310,9 @@ impl VirtIOBlkMMIOTransport {
     fn setup_queue(&mut self, size: u32, desc_addr: u64, avail_addr: u64, used_addr: u64) {
         let header = self.header;
 
-        let (desc_low, desc_high) = u64_to_low_high(desc_addr as u64);
-        let (avail_low, avail_high) = u64_to_low_high(avail_addr as u64);
-        let (used_low, used_high) = u64_to_low_high(used_addr as u64);
+        let (desc_low, desc_high) = u64_to_low_high(desc_addr);
+        let (avail_low, avail_high) = u64_to_low_high(avail_addr);
+        let (used_low, used_high) = u64_to_low_high(used_addr);
 
         map_field!(header.queue_desc_low).write(desc_low);
         map_field!(header.queue_desc_high).write(desc_high);
@@ -704,13 +704,13 @@ impl<T> MmioPtr<T> {
 impl<T> Copy for MmioPtr<T> {}
 impl<T> Clone for MmioPtr<T> {
     fn clone(&self) -> Self {
-        MmioPtr(self.0.clone(), PhantomData)
+        MmioPtr(self.0, PhantomData)
     }
 }
 
 impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadOnly<T>> {
     fn read(&self) -> T {
-        unsafe { self.as_ptr().cast::<T>().read_volatile().clone() }
+        unsafe { self.as_ptr().cast::<T>().read_volatile() }
     }
 }
 
@@ -722,7 +722,7 @@ impl<T: Copy> VolatileWritable<T> for MmioPtr<WriteOnly<T>> {
 
 impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadWrite<T>> {
     fn read(&self) -> T {
-        unsafe { self.as_ptr().cast::<T>().read_volatile().clone() }
+        unsafe { self.as_ptr().cast::<T>().read_volatile() }
     }
 }
 

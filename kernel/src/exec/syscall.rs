@@ -37,7 +37,7 @@ unsafe fn handle_sys_print(process: *mut Process) -> usize {
     let trapframe = (*process).trapframe_ptr();
     let a0 = (*trapframe).a0;
     println!("print call (pid {}): {}", (*process).pid, a0);
-    return 0;
+    0
 }
 
 // arg 0 - exit code

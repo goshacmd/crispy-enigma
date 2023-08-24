@@ -95,6 +95,6 @@ pub fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Pro
         pid: get_next_pid(),
         status: ProcessStatus::Runnable,
         memory,
-        kernel_thread: kernel_thread,
+        kernel_thread,
     }
 }
