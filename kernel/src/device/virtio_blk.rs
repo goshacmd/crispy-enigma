@@ -56,7 +56,7 @@ const QUEUE_SIZE: usize = 8; // must be a power of two
 
 pub struct VirtIOBlk {
     transport: VirtIOBlkMMIOTransport,
-    queue: VirtIOQueue,
+    queue: VirtIOBlkQueue,
     capacity_kb: u64,
 }
 impl VirtIOBlk {
@@ -77,8 +77,8 @@ impl VirtIOBlk {
             .begin_init(disable_features)
             .map_err(|_| DeviceInitError::FeatureNegotiation)?;
 
-        let queue =
-            VirtIOQueue::new(&mut transport).map_err(|err| return DeviceInitError::Queue(err))?;
+        let queue = VirtIOBlkQueue::new(&mut transport)
+            .map_err(|err| return DeviceInitError::Queue(err))?;
 
         transport.finish_init();
 
@@ -95,20 +95,31 @@ impl VirtIOBlk {
         self.capacity_kb
     }
 
+    // pub fn read_block(&mut self, sector_id: usize, buf: &[u8]) -> ReadResultToken {
+    //     assert!(buf.len() > 0);
+    //     assert!(buf.len() % SECTOR_SIZE == 0);
+    // }
+
     pub fn handle_interrupt(&self) {
+        panic!("cannot handle virtio block interrupt");
         // TODO
     }
 }
 
-struct VirtIOQueue {
+struct ReadResultToken(u64);
+
+struct VirtIOBlkQueue {
     // pointer to array of descriptors. must be page size aligned
     desc: NonNull<[QueueDescriptior]>,
     // pointer to available ring. must be page size aligned
     avail: NonNull<AvailRing>,
     // pointer to used ring. must be page size aligned
     used: NonNull<UsedRing>,
+    // keeps track of whether a given ID is free
+    free_count: usize,
+    free: [bool; QUEUE_SIZE],
 }
-impl VirtIOQueue {
+impl VirtIOBlkQueue {
     fn new(transport: &mut VirtIOBlkMMIOTransport) -> Result<Self, QueueInitError> {
         let header = transport.header;
 
@@ -170,10 +181,12 @@ impl VirtIOQueue {
 
         // TODO
 
-        Ok(VirtIOQueue {
+        Ok(VirtIOBlkQueue {
             desc: NonNull::new(desc_slice_ptr).unwrap(),
             avail: NonNull::new(avail_ptr).unwrap(),
             used: NonNull::new(used_ptr).unwrap(),
+            free_count: QUEUE_SIZE,
+            free: [true; QUEUE_SIZE],
         })
     }
 
@@ -183,6 +196,36 @@ impl VirtIOQueue {
         let avail = size_of::<AvailRing>() * QUEUE_SIZE;
         let used = size_of::<UsedRing>() * QUEUE_SIZE;
         (desc, avail, used)
+    }
+
+    fn free_desc_idx(&mut self, idx: DescrIdx) {
+        if self.free[idx.0 as usize] == false {
+            self.free_count += 1;
+            self.free[idx.0 as usize] = true;
+        }
+    }
+
+    fn alloc_desc_idx(&mut self) -> Option<DescrIdx> {
+        for (idx, is_free) in self.free.iter_mut().enumerate() {
+            if *is_free {
+                *is_free = false;
+                self.free_count -= 1;
+                return Some(DescrIdx(idx as u16));
+            }
+        }
+        None
+    }
+
+    fn alloc_3_desc_idx(&mut self) -> Option<(DescrIdx, DescrIdx, DescrIdx)> {
+        if self.free_count < 3 {
+            return None;
+        }
+
+        let idx1 = self.alloc_desc_idx().unwrap();
+        let idx2 = self.alloc_desc_idx().unwrap();
+        let idx3 = self.alloc_desc_idx().unwrap();
+
+        Some((idx1, idx2, idx3))
     }
 }
 
@@ -501,9 +544,11 @@ enum BlkResponseStatus {
     NOT_READY = 199, // can be any value other than the first 3
 }
 
+#[derive(Clone, Copy)]
 #[repr(transparent)]
 struct Addr(u64);
 
+#[derive(Clone, Copy)]
 #[repr(transparent)]
 struct DescrIdx(u16);
 
