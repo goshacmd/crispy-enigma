@@ -61,17 +61,17 @@ pub struct VirtIOBlk {
 }
 impl VirtIOBlk {
     pub fn init(base_addr: PhysicalAddress) -> Result<Self, DeviceInitError> {
-        let mut transport = VirtIOBlkMMIOTransport::new(MmioPtr(base_addr, PhantomData))
+        let mut transport = VirtIOBlkMMIOTransport::new(MmioPtr::new(base_addr))
             .map_err(|err| DeviceInitError::Discovery(err))?;
 
         let mut disable_features = BlockFeatures::empty();
         disable_features.set(FeatureBit::RO, true);
         disable_features.set(FeatureBit::SCSI, true);
-        disable_features.set(FeatureBit::CONFIG_WCE, true);
+        disable_features.set(FeatureBit::ConfigWCE, true);
         disable_features.set(FeatureBit::MQ, true);
-        disable_features.set(FeatureBit::ANY_LAYOUT, true);
-        disable_features.set(FeatureBit::RING_EVENT_IDX, true);
-        disable_features.set(FeatureBit::RING_INDIRECT_DESC, true);
+        disable_features.set(FeatureBit::AnyLayout, true);
+        disable_features.set(FeatureBit::RingEventIdx, true);
+        disable_features.set(FeatureBit::RingIndirectDesc, true);
 
         transport
             .begin_init(disable_features)
@@ -165,21 +165,12 @@ impl VirtIOBlkQueue {
         let avail_ptr = avail_block.addr().as_byte_ptr_mut().cast::<AvailRing>();
         let used_ptr = used_block.addr().as_byte_ptr_mut().cast::<UsedRing>();
 
-        let (desc_low, desc_high) = u64_to_low_high(desc_ptr as u64);
-        let (avail_low, avail_high) = u64_to_low_high(avail_ptr as u64);
-        let (used_low, used_high) = u64_to_low_high(used_ptr as u64);
-
-        map_field!(header.queue_desc_low).write(desc_low);
-        map_field!(header.queue_desc_high).write(desc_high);
-        map_field!(header.queue_driver_low).write(avail_low);
-        map_field!(header.queue_driver_high).write(avail_high);
-        map_field!(header.queue_device_low).write(used_low);
-        map_field!(header.queue_device_high).write(used_high);
-
-        map_field!(header.queue_num).write(QUEUE_SIZE as u32);
-        map_field!(header.queue_ready).write(1);
-
-        // TODO
+        transport.setup_queue(
+            QUEUE_SIZE as u32,
+            desc_ptr as u64,
+            avail_ptr as u64,
+            used_ptr as u64,
+        );
 
         Ok(VirtIOBlkQueue {
             desc: NonNull::new(desc_slice_ptr).unwrap(),
@@ -280,10 +271,10 @@ impl VirtIOBlkMMIOTransport {
         let mut status = DeviceStatus::reset();
         status_reg.write(status);
         // acknowledge status bit
-        status.set(DeviceStatusBit::ACKNOWLEDGE, true);
+        status.set(DeviceStatusBit::Acknowledge, true);
         status_reg.write(status);
         // driver status bit
-        status.set(DeviceStatusBit::DRIVER, true);
+        status.set(DeviceStatusBit::Driver, true);
         status_reg.write(status);
 
         // negotiate features
@@ -292,11 +283,11 @@ impl VirtIOBlkMMIOTransport {
         map_field!(header.driver_features).write(features);
 
         // tell the device that feature negotiation is complete
-        status.set(DeviceStatusBit::FEATURES_OK, true);
+        status.set(DeviceStatusBit::FeaturesOk, true);
         status_reg.write(status);
 
         // re-read status to make sure that FEATURES_OK is still set
-        if !status_reg.read().has(DeviceStatusBit::FEATURES_OK) {
+        if !status_reg.read().has(DeviceStatusBit::FeaturesOk) {
             return Err(());
         }
 
@@ -311,8 +302,27 @@ impl VirtIOBlkMMIOTransport {
 
         let mut status_reg = map_field!(header.status);
         let mut status = status_reg.read();
-        status.set(DeviceStatusBit::DRIVER_OK, true);
+        status.set(DeviceStatusBit::DriverOk, true);
         status_reg.write(status);
+    }
+
+    #[inline]
+    fn setup_queue(&mut self, size: u32, desc_addr: u64, avail_addr: u64, used_addr: u64) {
+        let header = self.header;
+
+        let (desc_low, desc_high) = u64_to_low_high(desc_addr as u64);
+        let (avail_low, avail_high) = u64_to_low_high(avail_addr as u64);
+        let (used_low, used_high) = u64_to_low_high(used_addr as u64);
+
+        map_field!(header.queue_desc_low).write(desc_low);
+        map_field!(header.queue_desc_high).write(desc_high);
+        map_field!(header.queue_driver_low).write(avail_low);
+        map_field!(header.queue_driver_high).write(avail_high);
+        map_field!(header.queue_device_low).write(used_low);
+        map_field!(header.queue_device_high).write(used_high);
+
+        map_field!(header.queue_num).write(size);
+        map_field!(header.queue_ready).write(1);
     }
 
     #[inline]
@@ -396,17 +406,17 @@ struct BlkConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum DeviceStatusBit {
     /// Indicates that the OS found the device and recognized it as a valid virtio device
-    ACKNOWLEDGE = 0,
+    Acknowledge = 0,
     /// Indicates that the OS knows how to drive the device
-    DRIVER = 1,
+    Driver = 1,
     /// Indicates that something went wrong and the OS gave up on the device
-    FAILED = 7,
+    Failed = 7,
     /// Indicates that the driver has acknowledged all features and feature negotiation is complete
-    FEATURES_OK = 3,
+    FeaturesOk = 3,
     /// Indicates that the driver is set up and ready to drive the device
-    DRIVER_OK = 2,
+    DriverOk = 2,
     /// Indicates that the device has experienced an error from which it can't recover
-    DEVICE_NEEDS_RESET = 6,
+    DeviceNeedsReset = 6,
 }
 impl Into<usize> for DeviceStatusBit {
     #[inline]
@@ -442,38 +452,38 @@ impl BitSet for DeviceStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum FeatureBit {
     /// Device supports request barriers
-    BARRIERS = 0,
+    Barriers = 0,
     /// Maximum size of any single segment is in `size_max`
-    SIZE_MAX = 1,
+    SizeMax = 1,
     /// Maximum number of segments in a request is in  `seg_max`
-    SEG_MAX = 2,
+    SegMax = 2,
     /// Disk-style geometry is specified in `geometry`
-    GEOMETRY = 4,
+    Geometry = 4,
     /// Device is read-only
     RO = 5,
     /// Block size of disk is in `blk_size`
-    BLK_SIZE = 6,
+    BlkSize = 6,
     /// Device supports scsi packet commands
     SCSI = 7,
     /// Cache flush command support
-    FLUSH = 9,
+    Flush = 9,
     /// Device exports information on optimal I/O alignment
-    TOPOLOGY = 10,
+    Topology = 10,
     /// Device can toggle its cache between writeback and writethrough modes
-    CONFIG_WCE = 11,
+    ConfigWCE = 11,
     /// Device supports multiqueue
     MQ = 12,
     /// Device can support discard command, maximum discard sectors size is in `max_discard_sectors` and maximum discard segment number is in `max_discard_seg`
-    DISCARD = 13,
+    Discard = 13,
     /// Device can support write zeroes command, maximum write zeroes sectors size is in `max_write_zeroes_sectors` and maximum write zeroes segment number is in `max_write_zeroes_seg`
-    WRITE_ZEROES = 14,
+    WriteZeroes = 14,
 
     // device independent
-    NOTIFY_ON_EMPTY = 24,
-    ANY_LAYOUT = 27,
-    RING_INDIRECT_DESC = 28,
-    RING_EVENT_IDX = 29,
-    UNUSED = 30,
+    NotifyOnEmpty = 24,
+    AnyLayout = 27,
+    RingIndirectDesc = 28,
+    RingEventIdx = 29,
+    Unused = 30,
 }
 impl Into<usize> for FeatureBit {
     #[inline]
@@ -524,24 +534,21 @@ struct BlkResponse {
 #[repr(u32)]
 enum BlqRequestType {
     /// Read
-    IN = 0,
+    In = 0,
     /// Write
-    OUT = 1,
-    /// Flush
-    FLUSH = 4,
-    /// Discard
-    DISCARD = 11,
-    /// Write zeroes
-    WRITE_ZEROES = 13,
+    Out = 1,
+    Flush = 4,
+    Discard = 11,
+    WriteZeroes = 13,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 enum BlkResponseStatus {
-    OK = 0,
-    IOERR = 1,
-    UNSUPP = 2,
-    NOT_READY = 199, // can be any value other than the first 3
+    Ok = 0,
+    IOErr = 1,
+    Unsupp = 2,
+    NotReady = 199, // can be any value other than the first 3
 }
 
 #[derive(Clone, Copy)]
@@ -615,9 +622,9 @@ impl BitSet for QueueDescriptorFlags {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum QueueDescriptorFlagBit {
-    NEXT = 0,
-    WRITE = 1,
-    INDIRECT = 2,
+    Next = 0,
+    Write = 1,
+    Indirect = 2,
 }
 impl Into<usize> for QueueDescriptorFlagBit {
     #[inline]
