@@ -164,12 +164,18 @@ impl VPN {
         VirtualAddress::new(self.0 << 12)
     }
 
+    #[inline]
     pub fn offset_by(&self, offset: usize) -> VPN {
         VPN(self.0 + offset)
     }
 
+    #[inline]
+    pub fn neg_offset_by(&self, offset: usize) -> VPN {
+        VPN(self.0 - offset)
+    }
+
     pub fn prev(&self) -> VPN {
-        VPN(self.0 - 1)
+        self.neg_offset_by(1)
     }
 
     #[inline]

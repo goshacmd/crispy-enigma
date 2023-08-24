@@ -365,6 +365,7 @@ impl<'a> Program<'a> {
 
 const CODE_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x2000_0000);
 const STACK_START_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x3000_0000);
+const STACK_GUARD_PAGES: usize = 1;
 const STACK_SIZE_IN_PAGES: usize = 2;
 const KERNEL_STACK_SIZE_IN_PAGES: usize = 1;
 pub struct ProcessVirtualMemory {
@@ -385,7 +386,6 @@ impl ProcessVirtualMemory {
     /// - initializing `sp` and `pc` of the trapframe
     pub fn new_with_program(program: Program) -> Option<ProcessVirtualMemory> {
         // TODO: free any allocated pages on initialization error
-        // TODO: guard pages around process and kernel stacks?
 
         let mut address_space = ProcessAddressSpace::init()?;
 
@@ -409,6 +409,18 @@ impl ProcessVirtualMemory {
         };
 
         // stack pages
+        for stack_guard_pg_idx in 0..STACK_GUARD_PAGES {
+            // TODO: add guard pages to MemorySegment?
+            address_space
+                .create_page(
+                    STACK_START_VIRT_ADDR
+                        .vpn()
+                        .neg_offset_by(1 + stack_guard_pg_idx),
+                    Permissions::ExecuteOnly,
+                    AccessControl::SupervisorOnly,
+                )
+                .ok()?;
+        }
         for stack_pg_idx in 0..STACK_SIZE_IN_PAGES {
             address_space
                 .create_page(
@@ -433,6 +445,18 @@ impl ProcessVirtualMemory {
             .ok()?;
 
         // kernel thread stack
+        for kernel_stack_guard_pg_idx in 0..STACK_GUARD_PAGES {
+            // TODO: add guard pages to MemorySegment?
+            address_space
+                .create_page(
+                    KERNEL_STACK_VIRT_ADDR
+                        .vpn()
+                        .neg_offset_by(1 + kernel_stack_guard_pg_idx),
+                    Permissions::ExecuteOnly,
+                    AccessControl::SupervisorOnly,
+                )
+                .ok()?;
+        }
         for kernel_stack_pg_idx in 0..KERNEL_STACK_SIZE_IN_PAGES {
             address_space
                 .create_page(
