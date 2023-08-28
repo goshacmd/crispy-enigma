@@ -5,6 +5,7 @@ RAM = 256M
 
 run_built:
 	qemu-system-riscv64 -monitor stdio -machine virt -cpu rv64 -smp $(CPUS) -m $(RAM) $(QEMU_BLK_DEVICE_OPTS) -bios none -kernel $(KERNEL_DEBUG_BIN)
+# --trace "virtio_*"
 
 run:
 	cargo build && make run_built

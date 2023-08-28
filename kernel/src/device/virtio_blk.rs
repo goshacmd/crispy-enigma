@@ -101,7 +101,8 @@ impl VirtIOBlk {
         assert!(buf.len() > 0);
         assert!(buf.len() % SECTOR_SIZE == 0);
 
-        self.queue
+        let result_token = self
+            .queue
             .add_block_request(
                 BlkRequest {
                     req_type: BlqRequestType::In,
@@ -120,6 +121,8 @@ impl VirtIOBlk {
     }
 
     pub fn handle_interrupt(&mut self) {
+        println!("virtio interrupt");
+
         fence(Ordering::SeqCst);
 
         self.transport.ack_interrupt();
