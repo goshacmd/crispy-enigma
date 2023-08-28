@@ -116,7 +116,7 @@ impl VirtIOBlk {
         println!("added to queue");
 
         // FIXME:
-        ReadResultToken(1)
+        ReadResultToken(result_token)
     }
 
     pub fn handle_interrupt(&mut self) {
@@ -124,22 +124,45 @@ impl VirtIOBlk {
 
         self.transport.ack_interrupt();
 
+        // FIXME: why is this not getting called anymore?
         // TODO: detect which req caused the interrupt and handle that
 
-        let req_ptr = unsafe { (*self.queue.desc.as_ptr())[1].addr.0 } as *mut BlkRequest;
-        let req = unsafe { Box::from_raw(req_ptr) };
-        let buf_ptr = unsafe { (*self.queue.desc.as_ptr())[1].addr.0 } as *mut u8;
-        let resp_ptr = unsafe { (*self.queue.desc.as_ptr())[2].addr.0 } as *mut BlkResponse;
-        let resp = unsafe { Box::from_raw(resp_ptr) };
-        // let buf = unsafe { core::slice::from_raw_parts(buf_ptr, 512) };
-        println!("{:?} - {:02x}", resp.status, unsafe { buf_ptr.read() });
+        while self.queue.used_idx != unsafe { (*self.queue.used.as_ptr()).idx.0 as u32 } {
+            let used_elem = unsafe {
+                &(*self.queue.used.as_ptr()).ring[self.queue.used_idx as usize % QUEUE_SIZE]
+            };
+            let desc_idx = &used_elem.id;
+            let req_descr = unsafe { &(*self.queue.desc.as_ptr())[desc_idx.0 as usize] };
+            let buf_descr = unsafe { &(*self.queue.desc.as_ptr())[req_descr.next.0 as usize] };
+            let resp_descr = unsafe { &(*self.queue.desc.as_ptr())[buf_descr.next.0 as usize] };
+
+            let req = unsafe {
+                let req_ptr = req_descr.addr.0 as *mut BlkRequest;
+                Box::from_raw(req_ptr)
+            };
+            let buf_ptr = buf_descr.addr.0 as *mut u8;
+            let resp = unsafe {
+                let resp_ptr = resp_descr.addr.0 as *mut BlkResponse;
+                Box::from_raw(resp_ptr)
+            };
+
+            println!("{:?} - {:02x}", resp.status, unsafe { buf_ptr.read() });
+
+            // TODO: free indices of all three descriptors
+
+            self.queue.used_idx = (self.queue.used_idx + 1) % QUEUE_SIZE as u32;
+        }
 
         // panic!("cannot handle virtio block interrupt");
         // TODO
     }
 }
 
-pub struct ReadResultToken(u64);
+#[repr(transparent)]
+pub struct ReadResultToken(QueueResultToken);
+
+#[repr(transparent)]
+struct QueueResultToken(u16);
 
 struct VirtIOBlkQueue {
     // pointer to array of descriptors. must be page size aligned
@@ -148,23 +171,22 @@ struct VirtIOBlkQueue {
     avail: NonNull<AvailRing>,
     // pointer to used ring. must be page size aligned
     used: NonNull<UsedRing>,
+    used_idx: u32,
     // keeps track of whether a given ID is free
     free_count: usize,
     free: [bool; QUEUE_SIZE],
 }
 impl VirtIOBlkQueue {
     fn new(transport: &mut VirtIOBlkMMIOTransport) -> Result<Self, QueueInitError> {
-        let header = transport.header;
-
         // initialize queue 0
-        map_field!(header.queue_sel).write(0);
+        transport.select_queue();
         // ensure queue 0 is not in use
-        if map_field!(header.queue_ready).read() != 0 {
+        if transport.is_queue_ready() {
             return Err(QueueInitError::Queue0InUse);
         }
 
         // check max queue size
-        let queue_num_max = map_field!(header.queue_num_max).read();
+        let queue_num_max = transport.get_queue_num_max();
         if queue_num_max == 0 {
             return Err(QueueInitError::Queue0Absent);
         }
@@ -209,6 +231,7 @@ impl VirtIOBlkQueue {
             desc: NonNull::new(desc_slice_ptr).unwrap(),
             avail: NonNull::new(avail_ptr).unwrap(),
             used: NonNull::new(used_ptr).unwrap(),
+            used_idx: 0,
             free_count: QUEUE_SIZE,
             free: [true; QUEUE_SIZE],
         })
@@ -257,7 +280,7 @@ impl VirtIOBlkQueue {
         req: BlkRequest,
         buf: &mut [u8],
         transport: &mut VirtIOBlkMMIOTransport,
-    ) -> Result<(), ()> {
+    ) -> Result<QueueResultToken, ()> {
         let (id1, id2, id3) = self.alloc_3_desc_idx().ok_or(())?;
 
         // TODO: since Box::leak is used, this memory needs to be freed when popping
@@ -309,14 +332,14 @@ impl VirtIOBlkQueue {
         fence(Ordering::SeqCst);
 
         unsafe {
-            (*self.avail.as_ptr()).idx = RingIdx((*self.avail.as_ptr()).idx.0 + 1);
+            (*self.avail.as_ptr()).idx.0 += 1;
         }
 
         fence(Ordering::SeqCst);
 
         transport.notify();
 
-        Ok(())
+        Ok(QueueResultToken(id1.0))
     }
 }
 
@@ -404,6 +427,25 @@ impl VirtIOBlkMMIOTransport {
         let mut status = status_reg.read();
         status.set(DeviceStatusBit::DriverOk, true);
         status_reg.write(status);
+    }
+
+    #[inline]
+    fn select_queue(&mut self) {
+        let header = self.header;
+        // only one queue (#0) for blk device
+        map_field!(header.queue_sel).write(0);
+    }
+
+    #[inline]
+    fn is_queue_ready(&mut self) -> bool {
+        let header = self.header;
+        map_field!(header.queue_ready).read() != 0
+    }
+
+    #[inline]
+    fn get_queue_num_max(&mut self) -> u32 {
+        let header = self.header;
+        map_field!(header.queue_num_max).read()
     }
 
     #[inline]
@@ -664,15 +706,16 @@ enum BlkResponseStatus {
     NotReady = 199, // can be any value other than the first 3
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
 struct Addr(u64);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
 struct DescrIdx(u16);
 
 #[repr(C, align(16))]
+#[derive(Debug)]
 struct QueueDescriptior {
     addr: Addr,
     len: u32,
@@ -712,7 +755,7 @@ struct UsedElem {
     len: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
 struct QueueDescriptorFlags(u16);
 impl QueueDescriptorFlags {
