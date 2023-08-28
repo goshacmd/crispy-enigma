@@ -288,7 +288,7 @@ impl VirtIOBlkQueue {
 
         // TODO: since Box::leak is used, this memory needs to be freed when popping
 
-        let mut boxed_req = Box::leak(Box::new(req));
+        let boxed_req = Box::leak(Box::new(req));
         let req_addr = boxed_req as *mut BlkRequest as u64;
         let req_desc = QueueDescriptior {
             addr: Addr(req_addr),
@@ -310,7 +310,7 @@ impl VirtIOBlkQueue {
             next: id3,
         };
 
-        let mut boxed_resp = Box::leak(Box::new(BlkResponse {
+        let boxed_resp = Box::leak(Box::new(BlkResponse {
             status: BlkResponseStatus::NotReady,
         }));
         let resp_addr = boxed_resp as *mut _ as u64;
@@ -321,22 +321,18 @@ impl VirtIOBlkQueue {
             next: DescrIdx(0),
         };
 
-        unsafe {
-            (*self.desc.as_ptr())[id1.0 as usize] = req_desc;
-            (*self.desc.as_ptr())[id2.0 as usize] = buf_desc;
-            (*self.desc.as_ptr())[id3.0 as usize] = resp_desc;
-        }
+        let desc = unsafe { self.desc.as_mut() };
+        desc[id1.0 as usize] = req_desc;
+        desc[id2.0 as usize] = buf_desc;
+        desc[id3.0 as usize] = resp_desc;
 
-        unsafe {
-            let avail_idx = (*self.avail.as_ptr()).idx.0 as usize % (QUEUE_SIZE as usize);
-            (*self.avail.as_ptr()).ring[avail_idx] = id1;
-        }
+        let avail = unsafe { self.avail.as_mut() };
+        let avail_idx = avail.idx.0 as usize % (QUEUE_SIZE as usize);
+        avail.ring[avail_idx] = id1;
 
         fence(Ordering::SeqCst);
 
-        unsafe {
-            (*self.avail.as_ptr()).idx.0 += 1;
-        }
+        avail.idx.0 += 1;
 
         fence(Ordering::SeqCst);
 
@@ -727,6 +723,7 @@ struct QueueDescriptior {
 }
 
 #[repr(C)]
+#[derive(Debug)]
 /// Written by the driver, read by the device (except `idx` field)
 struct AvailRing {
     /// always zero
@@ -737,6 +734,7 @@ struct AvailRing {
 }
 
 #[repr(C)]
+#[derive(Debug)]
 /// Driver should only read this, never write
 struct UsedRing {
     flags: u16,
@@ -746,13 +744,16 @@ struct UsedRing {
 }
 
 #[repr(transparent)]
-struct RingIdx(u32);
+#[derive(Debug)]
+struct RingIdx(u16);
 
 /// same value as DescrIdx, but represented as u32 instead of u16
 #[repr(transparent)]
+#[derive(Debug)]
 struct ElemId(u32);
 
 #[repr(C)]
+#[derive(Debug)]
 struct UsedElem {
     id: ElemId,
     len: u32,
