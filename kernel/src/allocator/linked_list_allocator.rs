@@ -91,7 +91,7 @@ impl LinkedListAllocator {
 
 unsafe impl GlobalAlloc for LockedHeapAllocator<LinkedListAllocator> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        println!("global allocating");
+        // println!("global allocating");
 
         let mut alloc = self.lock();
         let slice = alloc.alloc_chunk(layout).expect("could not allocate");
@@ -99,7 +99,7 @@ unsafe impl GlobalAlloc for LockedHeapAllocator<LinkedListAllocator> {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        println!("global deallocating");
+        // println!("global deallocating");
 
         let slice = slice::from_raw_parts_mut(ptr, layout.size());
         self.lock().free_chunk(slice, layout)
