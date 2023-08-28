@@ -97,9 +97,8 @@ impl VirtIOBlk {
         self.capacity_kb
     }
 
-    pub fn request_read_block(&mut self, sector_id: u64, buf: &mut [u8]) -> ReadResultToken {
-        assert!(buf.len() > 0);
-        assert!(buf.len() % SECTOR_SIZE == 0);
+    pub fn request_read_block(&mut self, sector_id: u64) -> ReadResultToken {
+        let buf = Box::new([0; SECTOR_SIZE]); // TODO: variable size?
 
         let result_token = self
             .queue
@@ -114,15 +113,10 @@ impl VirtIOBlk {
             )
             .unwrap();
 
-        println!("added to queue");
-
-        // FIXME:
         ReadResultToken(result_token)
     }
 
     pub fn handle_interrupt(&mut self) {
-        println!("virtio interrupt");
-
         fence(Ordering::SeqCst);
 
         self.transport.ack_interrupt();
@@ -130,26 +124,31 @@ impl VirtIOBlk {
         // FIXME: why is this not getting called anymore?
         // TODO: detect which req caused the interrupt and handle that
 
-        while self.queue.used_idx != unsafe { (*self.queue.used.as_ptr()).idx.0 as u32 } {
-            let used_elem = unsafe {
-                &(*self.queue.used.as_ptr()).ring[self.queue.used_idx as usize % QUEUE_SIZE]
-            };
+        let used = unsafe { self.queue.used.as_mut() };
+        let desc = unsafe { self.queue.desc.as_mut() };
+        while self.queue.used_idx != used.idx.0 as u32 {
+            let used_elem = &used.ring[self.queue.used_idx as usize % QUEUE_SIZE];
             let desc_idx = &used_elem.id;
-            let req_descr = unsafe { &(*self.queue.desc.as_ptr())[desc_idx.0 as usize] };
-            let buf_descr = unsafe { &(*self.queue.desc.as_ptr())[req_descr.next.0 as usize] };
-            let resp_descr = unsafe { &(*self.queue.desc.as_ptr())[buf_descr.next.0 as usize] };
+            let req_descr = &desc[desc_idx.0 as usize];
+            let buf_descr = &desc[req_descr.next.0 as usize];
+            let resp_descr = &desc[buf_descr.next.0 as usize];
 
             let req = unsafe {
                 let req_ptr = req_descr.addr.0 as *mut BlkRequest;
                 Box::from_raw(req_ptr)
             };
-            let buf_ptr = buf_descr.addr.0 as *mut u8;
+            let buf = unsafe {
+                let buf_ptr = buf_descr.addr.0 as *mut u8;
+                let buf_slice_ptr = core::ptr::slice_from_raw_parts_mut(buf_ptr, SECTOR_SIZE);
+                Box::from_raw(buf_slice_ptr)
+            };
             let resp = unsafe {
                 let resp_ptr = resp_descr.addr.0 as *mut BlkResponse;
                 Box::from_raw(resp_ptr)
             };
 
-            println!("{:?} - {:02x}", resp.status, unsafe { buf_ptr.read() });
+            // TODO: save buf to redeem later?
+            println!("{:?} - {:02x}", resp.status, buf[0]);
 
             // TODO: free indices of all three descriptors
 
@@ -281,9 +280,12 @@ impl VirtIOBlkQueue {
     fn add_block_request(
         &mut self,
         req: BlkRequest,
-        buf: &mut [u8],
+        buf_box: Box<[u8; SECTOR_SIZE]>,
         transport: &mut VirtIOBlkMMIOTransport,
     ) -> Result<QueueResultToken, ()> {
+        assert!(buf_box.len() > 0);
+        assert!(buf_box.len() % SECTOR_SIZE == 0);
+
         let (id1, id2, id3) = self.alloc_3_desc_idx().ok_or(())?;
 
         // TODO: since Box::leak is used, this memory needs to be freed when popping
@@ -300,6 +302,7 @@ impl VirtIOBlkQueue {
         // TODO: ownership of buf?
         // TODO: refactor this
 
+        let buf = Box::leak(buf_box);
         let buf_addr = buf.as_ptr() as *mut u8 as u64;
         let buf_desc = QueueDescriptior {
             addr: Addr(buf_addr),
