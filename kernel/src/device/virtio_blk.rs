@@ -9,6 +9,7 @@ use alloc::boxed::Box;
 use bit_field::BitField;
 use core::marker::PhantomData;
 use core::mem::size_of;
+use core::ops::{Index, IndexMut};
 use core::ptr::NonNull;
 use core::sync::atomic::{fence, Ordering};
 use num_traits::{PrimInt, Unsigned};
@@ -126,12 +127,12 @@ impl VirtIOBlk {
 
         let used = unsafe { self.queue.used.as_mut() };
         let desc = unsafe { self.queue.desc.as_mut() };
-        while self.queue.used_idx != used.idx.0 as u32 {
-            let used_elem = &used.ring[self.queue.used_idx as usize % QUEUE_SIZE];
+        while self.queue.seen_used_idx != used.idx.0 as u32 {
+            let used_elem = &used.ring[self.queue.seen_used_idx as usize % QUEUE_SIZE];
             let desc_idx = &used_elem.id;
-            let req_descr = &desc[desc_idx.0 as usize];
-            let buf_descr = &desc[req_descr.next.0 as usize];
-            let resp_descr = &desc[buf_descr.next.0 as usize];
+            let req_descr = &desc[*desc_idx];
+            let buf_descr = &desc[req_descr.next];
+            let resp_descr = &desc[buf_descr.next];
 
             let req = unsafe {
                 let req_ptr = req_descr.addr.0 as *mut BlkRequest;
@@ -152,7 +153,7 @@ impl VirtIOBlk {
 
             // TODO: free indices of all three descriptors
 
-            self.queue.used_idx = (self.queue.used_idx + 1) % QUEUE_SIZE as u32;
+            self.queue.seen_used_idx = (self.queue.seen_used_idx + 1) % QUEUE_SIZE as u32;
         }
 
         // panic!("cannot handle virtio block interrupt");
@@ -173,7 +174,7 @@ struct VirtIOBlkQueue {
     avail: NonNull<AvailRing>,
     // pointer to used ring. must be page size aligned
     used: NonNull<UsedRing>,
-    used_idx: u32,
+    seen_used_idx: u32,
     // keeps track of whether a given ID is free
     free_count: usize,
     free: [bool; QUEUE_SIZE],
@@ -233,7 +234,7 @@ impl VirtIOBlkQueue {
             desc: NonNull::new(desc_slice_ptr).unwrap(),
             avail: NonNull::new(avail_ptr).unwrap(),
             used: NonNull::new(used_ptr).unwrap(),
-            used_idx: 0,
+            seen_used_idx: 0,
             free_count: QUEUE_SIZE,
             free: [true; QUEUE_SIZE],
         })
@@ -325,9 +326,9 @@ impl VirtIOBlkQueue {
         };
 
         let desc = unsafe { self.desc.as_mut() };
-        desc[id1.0 as usize] = req_desc;
-        desc[id2.0 as usize] = buf_desc;
-        desc[id3.0 as usize] = resp_desc;
+        desc[id1] = req_desc;
+        desc[id2] = buf_desc;
+        desc[id3] = resp_desc;
 
         let avail = unsafe { self.avail.as_mut() };
         let avail_idx = avail.idx.0 as usize % (QUEUE_SIZE as usize);
@@ -725,6 +726,24 @@ struct QueueDescriptior {
     next: DescrIdx, // index
 }
 
+impl Index<DescrIdx> for [QueueDescriptior] {
+    type Output = QueueDescriptior;
+    fn index(&self, index: DescrIdx) -> &Self::Output {
+        &self[index.0 as usize]
+    }
+}
+impl IndexMut<DescrIdx> for [QueueDescriptior] {
+    fn index_mut(&mut self, index: DescrIdx) -> &mut Self::Output {
+        &mut self[index.0 as usize]
+    }
+}
+impl Index<ElemId> for [QueueDescriptior] {
+    type Output = QueueDescriptior;
+    fn index(&self, index: ElemId) -> &Self::Output {
+        &self[index.0 as usize]
+    }
+}
+
 #[repr(C)]
 #[derive(Debug)]
 /// Written by the driver, read by the device (except `idx` field)
@@ -734,6 +753,18 @@ struct AvailRing {
     idx: RingIdx,
     ring: [DescrIdx; QUEUE_SIZE],
     unused: u16,
+}
+
+impl Index<RingIdx> for AvailRing {
+    type Output = DescrIdx;
+    fn index(&self, index: RingIdx) -> &Self::Output {
+        &self.ring[index.0 as usize]
+    }
+}
+impl IndexMut<RingIdx> for AvailRing {
+    fn index_mut(&mut self, index: RingIdx) -> &mut Self::Output {
+        &mut self.ring[index.0 as usize]
+    }
 }
 
 #[repr(C)]
@@ -746,13 +777,20 @@ struct UsedRing {
     ring: [UsedElem; QUEUE_SIZE],
 }
 
+impl Index<RingIdx> for UsedRing {
+    type Output = UsedElem;
+    fn index(&self, index: RingIdx) -> &Self::Output {
+        &self.ring[index.0 as usize]
+    }
+}
+
 #[repr(transparent)]
 #[derive(Debug)]
 struct RingIdx(u16);
 
 /// same value as DescrIdx, but represented as u32 instead of u16
 #[repr(transparent)]
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct ElemId(u32);
 
 #[repr(C)]
