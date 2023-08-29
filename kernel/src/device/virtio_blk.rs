@@ -18,6 +18,8 @@ use super::mmio::{
     map_field, MmioPtr, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable, WriteOnly,
 };
 
+// TODO: sleeplock?
+
 const SECTOR_SIZE: usize = 512;
 
 const VIRTIO_MAGIC: u32 = 0x74_72_69_76; // "triv" ("virt" in little-endian)
@@ -121,36 +123,10 @@ impl VirtIOBlk {
 
         self.transport.ack_interrupt();
 
-        // FIXME: why is this not getting called anymore?
-        // TODO: detect which req caused the interrupt and handle that
-
-        let used = unsafe { self.queue.used.as_mut() };
-        let desc = unsafe { self.queue.desc.as_mut() };
-        while self.queue.seen_used_idx != used.idx.0 as u32 {
-            let used_elem = &used.ring[self.queue.seen_used_idx as usize % QUEUE_SIZE];
-            let desc_idx = &used_elem.id;
-            let req_descr = &desc[*desc_idx];
-            let buf_descr = &desc[req_descr.next];
-            let resp_descr = &desc[buf_descr.next];
-
-            let pending_req = self.queue.pending_reqs[used_elem.id.0 as usize]
-                .take()
-                .unwrap();
-
-            let req = pending_req.req;
-            let buf = pending_req.buf;
-            let resp = pending_req.resp;
-
+        while let Some((req, buf, resp)) = self.queue.pop() {
             // TODO: save buf to redeem later?
             println!("{:?} - {:02x}", resp.status, buf[0]);
-
-            // TODO: free indices of all three descriptors
-
-            self.queue.seen_used_idx = (self.queue.seen_used_idx + 1) % QUEUE_SIZE as u32;
         }
-
-        // panic!("cannot handle virtio block interrupt");
-        // TODO
     }
 }
 
@@ -348,6 +324,36 @@ impl VirtIOBlkQueue {
         transport.notify();
 
         Ok(QueueResultToken(id1.0))
+    }
+
+    fn pop(&mut self) -> Option<(BlkRequest, Box<[u8; SECTOR_SIZE]>, BlkResponse)> {
+        let used = unsafe { self.used.as_mut() };
+        let desc = unsafe { self.desc.as_mut() };
+        if self.seen_used_idx != used.idx.0 as u32 {
+            let used_elem = &used.ring[self.seen_used_idx as usize % QUEUE_SIZE];
+            let desc_idx = &used_elem.id;
+            let req_descr_idx = DescrIdx(desc_idx.0 as u16);
+            let req_descr = &desc[req_descr_idx];
+            let buf_descr_idx = req_descr.next;
+            let buf_descr = &desc[buf_descr_idx];
+            let resp_descr_idx = buf_descr.next;
+
+            let pending_req = self.pending_reqs[used_elem.id.0 as usize].take().unwrap();
+
+            let req = pending_req.req;
+            let buf = pending_req.buf;
+            let resp = pending_req.resp;
+
+            self.free_desc_idx(req_descr_idx);
+            self.free_desc_idx(buf_descr_idx);
+            self.free_desc_idx(resp_descr_idx);
+
+            self.seen_used_idx = (self.seen_used_idx + 1) % QUEUE_SIZE as u32;
+
+            Some((req, buf, resp))
+        } else {
+            None
+        }
     }
 }
 
