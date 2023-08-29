@@ -6,23 +6,17 @@
 //! https://github.com/rcore-os/virtio-drivers/blob/master/src/transport/mmio.rs
 
 use alloc::boxed::Box;
-use bit_field::BitField;
-use core::marker::PhantomData;
 use core::mem::size_of;
 use core::ops::{Index, IndexMut};
 use core::ptr::NonNull;
 use core::sync::atomic::{fence, Ordering};
-use num_traits::{PrimInt, Unsigned};
 
+use crate::bitset::BitSet;
 use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
-use crate::platform::QemuVirtMachine::resolve_mmio_addr;
 
-/// Allows to get `MmioPtr<S>` from `MmioPtr<T>` using `t.s` syntax
-macro_rules! map_field {
-    ($vol:ident.$place:ident) => {{
-        $vol.map(|ptr| unsafe { core::ptr::addr_of_mut!((*ptr).$place) })
-    }};
-}
+use super::mmio::{
+    map_field, MmioPtr, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable, WriteOnly,
+};
 
 const SECTOR_SIZE: usize = 512;
 
@@ -96,6 +90,11 @@ impl VirtIOBlk {
 
     pub fn capacity_kb(&self) -> u64 {
         self.capacity_kb
+    }
+
+    pub fn read_block_sync(&mut self, sector_id: u64) -> Box<[u8; SECTOR_SIZE]> {
+        // TODO: if this is done, then VirtIOBlk instance will be locked, which means interrupt handler won't be able to work
+        todo!();
     }
 
     pub fn request_read_block(&mut self, sector_id: u64) -> ReadResultToken {
@@ -840,113 +839,5 @@ impl Into<usize> for QueueDescriptorFlagBit {
     #[inline]
     fn into(self) -> usize {
         self as usize
-    }
-}
-
-// BitSet helpers
-
-trait BitSet {
-    type Bits: PrimInt + Unsigned + BitField + core::ops::BitAnd<Self::Bits, Output = Self::Bits>;
-    type BitEnum: Into<usize> + core::fmt::Debug;
-
-    fn bits(&self) -> &Self::Bits;
-    fn bits_mut(&mut self) -> &mut Self::Bits;
-
-    #[inline]
-    fn has(&self, bit: Self::BitEnum) -> bool {
-        self.bits().get_bit(bit.into())
-    }
-
-    #[inline]
-    fn set(&mut self, bit: Self::BitEnum, val: bool) {
-        self.bits_mut().set_bit(bit.into(), val);
-    }
-
-    #[inline]
-    fn add(mut self, bit: Self::BitEnum) -> Self
-    where
-        Self: Sized,
-    {
-        self.set(bit, true);
-        self
-    }
-
-    #[inline]
-    fn disable(&mut self, disabled_bitset: Self)
-    where
-        Self: Sized,
-    {
-        *self.bits_mut() = *self.bits() & !*disabled_bitset.bits()
-    }
-}
-
-// MMIO helpers
-
-#[derive(Clone, Copy)]
-#[repr(transparent)]
-struct ReadOnly<T: Copy>(T);
-
-#[derive(Clone, Copy)]
-#[repr(transparent)]
-struct WriteOnly<T: Copy>(T);
-
-#[derive(Clone, Copy)]
-#[repr(transparent)]
-struct ReadWrite<T: Copy>(T);
-
-trait VolatileReadable<T> {
-    fn read(&self) -> T;
-}
-
-trait VolatileWritable<T> {
-    fn write(&mut self, val: T);
-}
-
-struct MmioPtr<T>(PhysicalAddress, PhantomData<*mut T>);
-impl<T> MmioPtr<T> {
-    fn new(addr: PhysicalAddress) -> Self {
-        MmioPtr(addr, PhantomData)
-    }
-
-    fn map<F, R>(&self, f: F) -> MmioPtr<R>
-    where
-        F: Fn(*mut T) -> *mut R,
-    {
-        let mapped_ptr = f(self.0.as_byte_ptr_mut().cast::<T>());
-        MmioPtr(PhysicalAddress::new(mapped_ptr as usize), PhantomData)
-    }
-
-    fn as_ptr(&self) -> *mut T {
-        resolve_mmio_addr(self.0).as_byte_ptr_mut().cast::<T>()
-    }
-}
-impl<T> Copy for MmioPtr<T> {}
-impl<T> Clone for MmioPtr<T> {
-    fn clone(&self) -> Self {
-        MmioPtr(self.0, PhantomData)
-    }
-}
-
-impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadOnly<T>> {
-    fn read(&self) -> T {
-        unsafe { self.as_ptr().cast::<T>().read_volatile() }
-    }
-}
-
-impl<T: Copy> VolatileWritable<T> for MmioPtr<WriteOnly<T>> {
-    fn write(&mut self, val: T) {
-        unsafe { self.as_ptr().cast::<T>().write_volatile(val) }
-    }
-}
-
-impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadWrite<T>> {
-    fn read(&self) -> T {
-        unsafe { self.as_ptr().cast::<T>().read_volatile() }
-    }
-}
-
-impl<T: Copy> VolatileWritable<T> for MmioPtr<ReadWrite<T>> {
-    fn write(&mut self, val: T) {
-        unsafe { self.as_ptr().cast::<T>().write_volatile(val) }
     }
 }

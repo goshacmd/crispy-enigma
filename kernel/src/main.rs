@@ -29,6 +29,7 @@ macro_rules! println
 }
 
 mod allocator;
+mod bitset;
 mod console;
 mod device;
 mod exec;
