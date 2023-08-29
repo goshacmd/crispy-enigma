@@ -48,10 +48,10 @@ pub fn get_virtio_blk() -> &'static Spinlock<VirtIOBlk> {
     unsafe { VIRTIO_BLK_SINGLETON.assume_init_mut() }
 }
 
-// FIXME: interrupt handlers should be lock free to avoid deadlock
 pub fn handle_uart0_interrupt() {
     get_uart().handle_interrupt()
 }
+// FIXME: interrupt handlers should be lock free to avoid deadlock
 pub fn handle_virtio0_interrupt() {
     get_virtio_blk().lock().handle_interrupt()
 }

@@ -41,6 +41,7 @@ mod platform;
 mod program_loader;
 mod riscv;
 mod spinlock;
+mod time;
 mod trap;
 
 // TODO: also call panic handler on machine interrupts due to illegal instructions in supervisor/kernel

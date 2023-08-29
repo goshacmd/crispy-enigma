@@ -17,6 +17,7 @@ use crate::riscv::{
     s_csr::{self, STrap},
 };
 use crate::spinlock::Spinlock;
+use crate::time::record_tick_in_interrupt;
 
 pub fn init() {}
 
@@ -123,14 +124,12 @@ fn handle_clock_interrupt() {
         clock_interrupt();
     }
 
-    // acknowledge software interrupt by clearning SSIE bit in sip,
+    // acknowledge software interrupt by clearing SSIE bit in sip,
     s_csr::set_sip(s_csr::sip().set_supervisor_soft(false));
 }
 
-static mut TICKS: Spinlock<u64> = Spinlock::new(0);
 fn clock_interrupt() {
-    let mut ticks = unsafe { TICKS.lock() };
-    *ticks = 1;
+    record_tick_in_interrupt();
 }
 
 fn handle_device_interrupt() {
