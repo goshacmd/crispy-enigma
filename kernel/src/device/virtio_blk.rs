@@ -134,19 +134,13 @@ impl VirtIOBlk {
             let buf_descr = &desc[req_descr.next];
             let resp_descr = &desc[buf_descr.next];
 
-            let req = unsafe {
-                let req_ptr = req_descr.addr.0 as *mut BlkRequest;
-                Box::from_raw(req_ptr)
-            };
-            let buf = unsafe {
-                let buf_ptr = buf_descr.addr.0 as *mut u8;
-                let buf_slice_ptr = core::ptr::slice_from_raw_parts_mut(buf_ptr, SECTOR_SIZE);
-                Box::from_raw(buf_slice_ptr)
-            };
-            let resp = unsafe {
-                let resp_ptr = resp_descr.addr.0 as *mut BlkResponse;
-                Box::from_raw(resp_ptr)
-            };
+            let pending_req = self.queue.pending_reqs[used_elem.id.0 as usize]
+                .take()
+                .unwrap();
+
+            let req = pending_req.req;
+            let buf = pending_req.buf;
+            let resp = pending_req.resp;
 
             // TODO: save buf to redeem later?
             println!("{:?} - {:02x}", resp.status, buf[0]);
@@ -167,6 +161,12 @@ pub struct ReadResultToken(QueueResultToken);
 #[repr(transparent)]
 struct QueueResultToken(u16);
 
+struct PendingReq {
+    req: BlkRequest,
+    buf: Box<[u8; SECTOR_SIZE]>,
+    resp: BlkResponse,
+}
+
 struct VirtIOBlkQueue {
     // pointer to array of descriptors. must be page size aligned
     desc: NonNull<[QueueDescriptior]>,
@@ -175,6 +175,7 @@ struct VirtIOBlkQueue {
     // pointer to used ring. must be page size aligned
     used: NonNull<UsedRing>,
     seen_used_idx: u32,
+    pending_reqs: [Option<Box<PendingReq>>; QUEUE_SIZE],
     // keeps track of whether a given ID is free
     free_count: usize,
     free: [bool; QUEUE_SIZE],
@@ -235,6 +236,7 @@ impl VirtIOBlkQueue {
             avail: NonNull::new(avail_ptr).unwrap(),
             used: NonNull::new(used_ptr).unwrap(),
             seen_used_idx: 0,
+            pending_reqs: core::array::from_fn(|_| None),
             free_count: QUEUE_SIZE,
             free: [true; QUEUE_SIZE],
         })
@@ -291,8 +293,15 @@ impl VirtIOBlkQueue {
 
         // TODO: since Box::leak is used, this memory needs to be freed when popping
 
-        let boxed_req = Box::leak(Box::new(req));
-        let req_addr = boxed_req as *mut BlkRequest as u64;
+        let mut pending_req = Box::new(PendingReq {
+            req,
+            buf: buf_box,
+            resp: BlkResponse {
+                status: BlkResponseStatus::NotReady,
+            },
+        });
+
+        let req_addr = &mut pending_req.req as *mut BlkRequest as u64;
         let req_desc = QueueDescriptior {
             addr: Addr(req_addr),
             len: size_of::<BlkRequest>() as u32,
@@ -300,30 +309,27 @@ impl VirtIOBlkQueue {
             next: id2,
         };
 
-        // TODO: ownership of buf?
         // TODO: refactor this
 
-        let buf = Box::leak(buf_box);
-        let buf_addr = buf.as_ptr() as *mut u8 as u64;
+        let buf_addr = pending_req.buf.as_mut() as *mut u8 as u64;
         let buf_desc = QueueDescriptior {
             addr: Addr(buf_addr),
-            len: buf.len() as u32,
+            len: pending_req.buf.len() as u32,
             flags: QueueDescriptorFlags::empty()
                 .add(QueueDescriptorFlagBit::Write)
                 .add(QueueDescriptorFlagBit::Next),
             next: id3,
         };
 
-        let boxed_resp = Box::leak(Box::new(BlkResponse {
-            status: BlkResponseStatus::NotReady,
-        }));
-        let resp_addr = boxed_resp as *mut _ as u64;
+        let resp_addr = &mut pending_req.resp as *mut _ as u64;
         let resp_desc = QueueDescriptior {
             addr: Addr(resp_addr),
             len: size_of::<BlkResponse>() as u32,
             flags: QueueDescriptorFlags::empty().add(QueueDescriptorFlagBit::Write),
             next: DescrIdx(0),
         };
+
+        self.pending_reqs[id1.0 as usize] = Some(pending_req);
 
         let desc = unsafe { self.desc.as_mut() };
         desc[id1] = req_desc;
