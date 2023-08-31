@@ -95,16 +95,44 @@ impl<T> ThreadLocal<T> {
 /// 1) saved thread context of main (scheduler) kernel thread, which there is only one per hart
 /// 2) the task (process) that is currently being executed, if any
 struct HartExecutionState {
-    current_process: InterThreadCell<CurrentProcessState>,
+    current: InterThreadCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: KernelThread,
 }
 impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
-            current_process: InterThreadCell::new(CurrentProcessState::None),
+            current: InterThreadCell::new(CurrentExecutionState::Scheduler),
             scheduler_thread: KernelThread::hart_scheduler_thread(),
         }
+    }
+
+    /// Resets current hart status and returns poll result.
+    /// Will panic if there was no current process that has set its poll result previously
+    fn pop_process_poll_result(&self) -> ProcessPollResult {
+        let prev = self.current.replace(CurrentExecutionState::Scheduler);
+        match prev {
+            CurrentExecutionState::ProcessPollDone(poll_result) => poll_result,
+            _ => panic!("No current yielded process"),
+        }
+    }
+
+    fn put_process(&self, process_ptr: *mut Process) {
+        self.current
+            .set(CurrentExecutionState::ProcessRunning(process_ptr));
+    }
+
+    fn set_poll_result(&self, poll_result: ProcessPollResult) {
+        self.current
+            .set(CurrentExecutionState::ProcessPollDone(poll_result));
+    }
+
+    fn current_process_ptr(&self) -> Option<*mut Process> {
+        self.current.get().current_process_ptr()
+    }
+
+    fn is_running_process(&self) -> bool {
+        self.current.get().current_process_ptr().is_some()
     }
 
     #[inline]
@@ -114,31 +142,27 @@ impl HartExecutionState {
 
     #[inline]
     fn get_current_process_kernel_thread_context_ptr(&self) -> *mut KernelThreadYieldContext {
-        unsafe {
-            &(&*self.current_process.get().unwrap_current_process_ptr())
-                .kernel_trampoline_thread()
-                .yield_context as *const _ as *mut _
-        }
+        let process_ptr = self.current_process_ptr().expect("no current process");
+        unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ as *mut _ }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-enum CurrentProcessState {
+enum CurrentExecutionState {
     /// no process is currently running on the hart - which means the main (scheduler) thread is currently active
-    None,
+    Scheduler,
     /// a process is currently running on the hart (either in user mode or its kernel thread)
     // TODO: replace pointer to process with ref, maybe?
-    Running(*mut Process),
+    ProcessRunning(*mut Process),
     /// a process is done running for the timeslice, and ProcessPollResult represents information about latest execution status of the process
     /// (such as whether it needs to be scheduled again, wait on something, has exited, etc)
-    Done(ProcessPollResult),
+    ProcessPollDone(ProcessPollResult),
 }
-impl CurrentProcessState {
-    /// Will panick if no current process
-    fn unwrap_current_process_ptr(&self) -> *mut Process {
+impl CurrentExecutionState {
+    fn current_process_ptr(&self) -> Option<*mut Process> {
         match self {
-            CurrentProcessState::Running(process_ptr) => *process_ptr,
-            _ => panic!("No current process, found {:?}", self),
+            CurrentExecutionState::ProcessRunning(process_ptr) => Some(*process_ptr),
+            _ => None,
         }
     }
 }
@@ -146,14 +170,14 @@ impl CurrentProcessState {
 /// Utilities that make sense on any kernel thread
 pub mod current_thread {
     use super::{
-        get_current_hart_exec_state, CurrentProcessState, ThreadInterruptsStatus, ThreadLocal,
+        get_current_hart_exec_state, CurrentExecutionState, ThreadInterruptsStatus, ThreadLocal,
     };
 
     // 'static within current thread's execution context, since it exists as long as the thread dose
     pub fn get_current_thread_interrupts_status() -> &'static ThreadLocal<ThreadInterruptsStatus> {
         let exec_state = get_current_hart_exec_state();
-        match exec_state.current_process.get() {
-            CurrentProcessState::Running(process_ptr) => {
+        match exec_state.current.get() {
+            CurrentExecutionState::ProcessRunning(process_ptr) => {
                 &unsafe { &*process_ptr }
                     .kernel_trampoline_thread()
                     .interrupts_status
@@ -164,10 +188,7 @@ pub mod current_thread {
 
     pub fn is_running_process() -> bool {
         let exec_state = get_current_hart_exec_state();
-        match exec_state.current_process.get() {
-            CurrentProcessState::Running(_) => true,
-            _ => false,
-        }
+        exec_state.is_running_process()
     }
 }
 
@@ -179,30 +200,7 @@ pub mod scheduler_thread {
     use crate::trap::interrupts_off;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
-    use super::{
-        current_thread, get_current_hart_exec_state, CurrentProcessState, Process,
-        ProcessPollResult,
-    };
-
-    fn set_current_process(process_ptr: *mut Process) {
-        let exec_state = get_current_hart_exec_state();
-        exec_state
-            .current_process
-            .set(CurrentProcessState::Running(process_ptr));
-    }
-
-    /// Resets current hart status and returns poll result.
-    /// Will panic if there was no current process that has set its poll result previously
-    fn pop_current_process() -> ProcessPollResult {
-        let exec_state = get_current_hart_exec_state();
-        let prev = exec_state
-            .current_process
-            .replace(CurrentProcessState::None);
-        match prev {
-            CurrentProcessState::Done(poll_result) => poll_result,
-            _ => panic!("No current yielded process"),
-        }
-    }
+    use super::{current_thread, get_current_hart_exec_state, Process, ProcessPollResult};
 
     /// Will return once process kernel thread yields
     unsafe fn switch_to_process_kernel_thread() {
@@ -219,13 +217,14 @@ pub mod scheduler_thread {
     where
         F: Fn() -> (),
     {
-        set_current_process(process_ptr);
+        let exec_state = get_current_hart_exec_state();
+        exec_state.put_process(process_ptr);
         // TODO: asid management
         vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
 
         f();
 
-        let poll_result = pop_current_process();
+        let poll_result = exec_state.pop_process_poll_result();
         vm::activate_kernel_page_table();
         poll_result
     }
@@ -261,24 +260,13 @@ pub mod process_kernel_thread {
     use super::super::context_switch::{
         supervisor_to_user_switch_and_sret, yield_hart_to_kernel_thread, Trapframe,
     };
-    use super::{
-        current_thread, get_current_hart_exec_state, CurrentProcessState, Process,
-        ProcessPollResult,
-    };
-
-    fn set_poll_result(poll_result: ProcessPollResult) {
-        let exec_state = get_current_hart_exec_state();
-        exec_state
-            .current_process
-            .set(CurrentProcessState::Done(poll_result))
-    }
+    use super::{current_thread, get_current_hart_exec_state, Process, ProcessPollResult};
 
     pub fn get_current_process_ptr() -> *mut Process {
         let exec_state = get_current_hart_exec_state();
         exec_state
-            .current_process
-            .get()
-            .unwrap_current_process_ptr()
+            .current_process_ptr()
+            .expect("no current process")
     }
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
@@ -287,7 +275,7 @@ pub mod process_kernel_thread {
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
         let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
-        set_poll_result(poll_result);
+        exec_state.set_poll_result(poll_result);
 
         fence(Ordering::SeqCst);
         yield_hart_to_kernel_thread(process_thread_context, scheduler_thread_context);
