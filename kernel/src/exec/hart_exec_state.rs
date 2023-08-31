@@ -9,20 +9,27 @@ use super::context_switch::KernelThreadYieldContext;
 use super::process::{Process, ProcessPollResult};
 
 /// Kernel threads have their own context (callee-saved registers, sp, ra) + their own thread locals
-pub struct KernelThread {
+/// Separate structs for scheduler thread & process trampoline thread
+struct SchedulerThread {
     yield_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
-impl KernelThread {
-    pub const fn hart_scheduler_thread() -> Self {
-        KernelThread {
+impl SchedulerThread {
+    const fn new() -> Self {
+        SchedulerThread {
             yield_context: KernelThreadYieldContext::empty(),
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
     }
+}
 
-    pub fn process_kernel_trampoline_thread(kernel_stack_start: VirtualAddress) -> Self {
-        KernelThread {
+pub struct ProcessTrampolineKernelThread {
+    yield_context: KernelThreadYieldContext,
+    interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
+}
+impl ProcessTrampolineKernelThread {
+    pub fn new(kernel_stack_start: VirtualAddress) -> Self {
+        ProcessTrampolineKernelThread {
             yield_context: KernelThreadYieldContext::with_ra_and_sp(
                 process_kernel_thread::switch_to_user_mode,
                 kernel_stack_start,
@@ -96,13 +103,13 @@ impl<T> ThreadLocal<T> {
 struct HartExecutionState {
     current: InterThreadCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
-    scheduler_thread: KernelThread,
+    scheduler_thread: SchedulerThread,
 }
 impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
             current: InterThreadCell::new(CurrentExecutionState::Scheduler),
-            scheduler_thread: KernelThread::hart_scheduler_thread(),
+            scheduler_thread: SchedulerThread::new(),
         }
     }
 

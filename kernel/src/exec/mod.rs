@@ -11,7 +11,9 @@ pub mod syscall;
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
-pub use hart_exec_state::{current_thread, process_kernel_thread, scheduler_thread, KernelThread};
+pub use hart_exec_state::{
+    current_thread, process_kernel_thread, scheduler_thread, ProcessTrampolineKernelThread,
+};
 pub use process::{Process, ProcessId};
 
 static SCHEDULER: Global<RoundRobinScheduler> =

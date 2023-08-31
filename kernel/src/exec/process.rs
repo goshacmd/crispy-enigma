@@ -3,7 +3,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use crate::memory::{vm, PhysicalAddress, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
 
-use super::{context_switch::Trapframe, KernelThread};
+use super::{context_switch::Trapframe, ProcessTrampolineKernelThread};
 
 /// Represents the result of running a process for a single timeslice
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,7 +50,7 @@ pub struct Process {
     pub pid: ProcessId,
     pub status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
-    kernel_trampoline_thread: KernelThread,
+    kernel_trampoline_thread: ProcessTrampolineKernelThread,
 }
 impl Process {
     #[inline]
@@ -69,7 +69,7 @@ impl Process {
     }
 
     #[inline]
-    pub fn kernel_trampoline_thread(&self) -> &KernelThread {
+    pub fn kernel_trampoline_thread(&self) -> &ProcessTrampolineKernelThread {
         &self.kernel_trampoline_thread
     }
 }
@@ -90,7 +90,7 @@ pub fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Pro
         .expect("could not allocate memory for the process");
 
     let kernel_trampoline_thread =
-        KernelThread::process_kernel_trampoline_thread(memory.kernel_stack_start_virt_addr());
+        ProcessTrampolineKernelThread::new(memory.kernel_stack_start_virt_addr());
 
     Process {
         pid: get_next_pid(),
