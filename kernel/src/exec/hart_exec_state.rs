@@ -6,25 +6,25 @@ use crate::memory::VirtualAddress;
 use crate::platform::QemuVirtMachine::HARTS;
 use crate::trap::ThreadInterruptsStatus;
 
-use super::context_switch::ThreadContext;
+use super::context_switch::KernelThreadYieldContext;
 use super::process::{Process, ProcessPollResult};
 
 /// Kernel threads have their own context (callee-saved registers, sp, ra) + their own thread locals
 pub struct KernelThread {
-    context: ThreadContext,
+    yield_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
 impl KernelThread {
-    pub const fn main_hart_thread() -> Self {
+    pub const fn hart_scheduler_thread() -> Self {
         KernelThread {
-            context: ThreadContext::empty(),
+            yield_context: KernelThreadYieldContext::empty(),
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
     }
 
     pub fn process_kernel_thread(kernel_stack_start: VirtualAddress) -> Self {
         KernelThread {
-            context: ThreadContext::with_ra_and_sp(
+            yield_context: KernelThreadYieldContext::with_ra_and_sp(
                 process_kernel_thread::switch_to_user_mode,
                 kernel_stack_start,
             ),
@@ -102,21 +102,21 @@ impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
             current_process: InterThreadCell::new(CurrentProcessState::None),
-            main_thread: KernelThread::main_hart_thread(),
+            main_thread: KernelThread::hart_scheduler_thread(),
         }
     }
 
     #[inline]
-    fn get_main_thread_context_ptr(&self) -> *mut ThreadContext {
-        &self.main_thread.context as *const _ as *mut _
+    fn get_scheduler_kernel_thread_yield_context_ptr(&self) -> *mut KernelThreadYieldContext {
+        &self.main_thread.yield_context as *const _ as *mut _
     }
 
     #[inline]
-    fn get_current_process_thread_context_ptr(&self) -> *mut ThreadContext {
+    fn get_current_process_kernel_thread_context_ptr(&self) -> *mut KernelThreadYieldContext {
         unsafe {
             &(&*self.current_process.get().unwrap_current_process_ptr())
                 .kernel_thread()
-                .context as *const _ as *mut _
+                .yield_context as *const _ as *mut _
         }
     }
 }
@@ -168,14 +168,14 @@ pub mod current_thread {
     }
 }
 
-/// Utilities that only make sense when we're on the main kernel thread
-pub mod main_kernel_thread {
+/// Utilities that only make sense when we're on the main kernel thread (scheduler)
+pub mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
     use crate::trap::interrupts_off;
 
-    use super::super::context_switch::switch_hart_thread_context;
+    use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::{
         current_thread, get_current_hart_exec_state, CurrentProcessState, Process,
         ProcessPollResult,
@@ -204,11 +204,11 @@ pub mod main_kernel_thread {
     /// Will return once process kernel thread yields
     unsafe fn switch_to_process_kernel_thread() {
         let exec_state = get_current_hart_exec_state();
-        let main_thread_context = exec_state.get_main_thread_context_ptr();
-        let process_thread_context = exec_state.get_current_process_thread_context_ptr();
+        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
+        let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
         fence(Ordering::SeqCst);
-        switch_hart_thread_context(main_thread_context, process_thread_context);
+        yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
         fence(Ordering::SeqCst);
     }
 
@@ -256,7 +256,7 @@ pub mod process_kernel_thread {
     };
 
     use super::super::context_switch::{
-        supervisor_to_user_switch_and_sret, switch_hart_thread_context, Trapframe,
+        supervisor_to_user_switch_and_sret, yield_hart_to_kernel_thread, Trapframe,
     };
     use super::{
         current_thread, get_current_hart_exec_state, CurrentProcessState, Process,
@@ -281,13 +281,13 @@ pub mod process_kernel_thread {
     /// When main thread runs this process thread again, execution will resume after `switch_to_main_kernel_thread` callsite
     unsafe fn switch_to_main_kernel_thread(poll_result: ProcessPollResult) {
         let exec_state = get_current_hart_exec_state();
-        let main_thread_context = exec_state.get_main_thread_context_ptr();
-        let process_thread_context = exec_state.get_current_process_thread_context_ptr();
+        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
+        let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
         set_poll_result(poll_result);
 
         fence(Ordering::SeqCst);
-        switch_hart_thread_context(process_thread_context, main_thread_context);
+        yield_hart_to_kernel_thread(process_thread_context, scheduler_thread_context);
         fence(Ordering::SeqCst);
     }
 
@@ -335,7 +335,7 @@ pub mod process_kernel_thread {
         // set kernel attrs
         unsafe {
             (*trapframe).kernel_hartid = get_hartid() as usize;
-            (*trapframe).kernel_sp = kernel_sp.as_usize();
+            (*trapframe).kernel_thread_sp = kernel_sp.as_usize();
         }
 
         unsafe {

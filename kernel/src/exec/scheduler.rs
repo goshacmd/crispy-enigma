@@ -6,10 +6,10 @@ use crate::kernel::get_hartid;
 use crate::spinlock::Spinlock;
 use crate::trap;
 
-use super::main_kernel_thread;
 use super::process::{
     Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
 };
+use super::scheduler_thread;
 
 // WIP
 // TODO: kill processes on exceptions (& log?)
@@ -86,7 +86,7 @@ impl RoundRobinScheduler {
                     process.status = ProcessStatus::Running;
                     // process is borrowed mutably, but this is okay because
                     // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                    let poll_value = main_kernel_thread::run_process_for_timeslice(process);
+                    let poll_value = scheduler_thread::run_process_for_timeslice(process);
 
                     // println!("[hart {}] ran pid={}", hartid, process.pid);
 

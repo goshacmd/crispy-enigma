@@ -12,9 +12,7 @@ pub mod syscall;
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
-pub use hart_exec_state::{
-    current_thread, main_kernel_thread, process_kernel_thread, KernelThread,
-};
+pub use hart_exec_state::{current_thread, process_kernel_thread, scheduler_thread, KernelThread};
 pub use process::{Process, ProcessId};
 
 static mut SCHEDULER: MaybeUninit<RoundRobinScheduler> = MaybeUninit::uninit();

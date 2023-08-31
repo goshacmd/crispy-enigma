@@ -6,9 +6,8 @@ use crate::memory::VirtualAddress;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-/// Describes the registers that are preserved when switching between threads.
-/// E.g. between main kernel thread and kernel thread in user process
-pub struct ThreadContext {
+/// Describes the registers that are preserved when kernel threads yield to each other.
+pub struct KernelThreadYieldContext {
     pub ra: usize, // 0
     pub sp: usize, // 8
 
@@ -25,9 +24,9 @@ pub struct ThreadContext {
     pub s10: usize, // 96
     pub s11: usize, // 108
 }
-impl ThreadContext {
+impl KernelThreadYieldContext {
     pub const fn empty() -> Self {
-        ThreadContext {
+        KernelThreadYieldContext {
             ra: 0,
             sp: 0,
             s0: 0,
@@ -46,14 +45,14 @@ impl ThreadContext {
     }
 
     pub fn with_ra_and_sp(ra: fn() -> !, sp: VirtualAddress) -> Self {
-        let mut ctx = ThreadContext::empty();
+        let mut ctx = KernelThreadYieldContext::empty();
         ctx.ra = ra as usize;
         ctx.sp = sp.as_usize();
         ctx
     }
 }
 
-/// Describes the registers of user process are preserved & restored when switching between user process and kernel
+/// Describes the registers of user process are preserved & restored when switching between user process and kernel interrupt handler
 #[repr(C)]
 #[derive(Debug)]
 pub struct Trapframe {
@@ -89,14 +88,17 @@ pub struct Trapframe {
     pub t5: usize,  // 232
     pub t6: usize,  // 240
 
-    pub pc: usize,            // 248
-    pub kernel_sp: usize,     // 256
-    pub kernel_hartid: usize, // 264
+    pub pc: usize,               // 248
+    pub kernel_thread_sp: usize, // 256
+    pub kernel_hartid: usize,    // 264
 }
 
 #[inline]
-pub unsafe fn switch_hart_thread_context(old: *mut ThreadContext, new: *mut ThreadContext) {
-    unsafe { _switch_hart_thread_context(old, new) };
+pub unsafe fn yield_hart_to_kernel_thread(
+    old: *mut KernelThreadYieldContext,
+    new: *mut KernelThreadYieldContext,
+) {
+    unsafe { _switch_hart_kernel_thread_yield_context(old, new) };
 }
 
 // performs context switch between kernel threads (usually between main thread of a hart & a kernel thread of a user process)
@@ -105,8 +107,8 @@ pub unsafe fn switch_hart_thread_context(old: *mut ThreadContext, new: *mut Thre
 // a1 - new
 global_asm!(
     "
-.global _switch_hart_thread_context
-_switch_hart_thread_context:
+.global _switch_hart_kernel_thread_yield_context
+_switch_hart_kernel_thread_yield_context:
     sd ra, 0(a0)
     sd sp, 8(a0)
     sd s0, 16(a0)
@@ -141,7 +143,10 @@ _switch_hart_thread_context:
 "
 );
 extern "C" {
-    fn _switch_hart_thread_context(old: *mut ThreadContext, new: *mut ThreadContext);
+    fn _switch_hart_kernel_thread_yield_context(
+        old: *mut KernelThreadYieldContext,
+        new: *mut KernelThreadYieldContext,
+    );
 }
 
 // when switching from user process to kernel (via interrupts), we should restore `gp` register
@@ -297,7 +302,7 @@ macro_rules! save_user_registers_in_trapframe {
             sd sp, 8(a0)
             sd tp, 24(a0)
 
-            ld sp, 256(a0) # kernel sp
+            ld sp, 256(a0) # kernel thread sp
             ld tp, 264(a0) # hartid
 
             sd ra, 0(a0)
