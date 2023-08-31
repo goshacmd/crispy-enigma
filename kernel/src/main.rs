@@ -40,6 +40,7 @@ mod memory;
 mod platform;
 mod program_loader;
 mod riscv;
+mod share;
 mod spinlock;
 mod time;
 mod trap;

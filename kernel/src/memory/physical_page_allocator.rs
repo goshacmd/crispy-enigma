@@ -82,7 +82,7 @@ impl PhysicalPageAllocator {
     }
 
     /// Free a page indentified at passed reference. This reference is normally obtained from `alloc`.
-    pub fn free_page(&mut self, mut page: PhysicalPage) {
+    pub fn free_page(&self, mut page: PhysicalPage) {
         if self.is_page_within_allocator_bounds(&mut page) {
             panic!("cannot free a page outside of physical memory bounds");
         }
@@ -94,7 +94,7 @@ impl PhysicalPageAllocator {
     }
 
     /// Allocate a new 4096-byte page
-    pub fn alloc_page(&mut self, zero: bool) -> Result<PhysicalPage, AllocationError> {
+    pub fn alloc_page(&self, zero: bool) -> Result<PhysicalPage, AllocationError> {
         // TODO: maybe shortcut implementation by calling `alloc_consecutive` with count=1
         let layout = unsafe { Layout::from_size_align_unchecked(1 * PAGE_SIZE, PAGE_SIZE) };
         let alloc_result = match self.inner_allocator.lock().alloc_chunk(layout) {
@@ -115,7 +115,7 @@ impl PhysicalPageAllocator {
 
     /// Allocate N consecutive 4096-byte pages
     pub fn alloc_consecutive(
-        &mut self,
+        &self,
         count: usize,
         zero: bool,
     ) -> Result<PhysicalPageBlock, AllocationError> {

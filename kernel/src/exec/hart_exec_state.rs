@@ -1,9 +1,8 @@
 use core::cell::UnsafeCell;
 use core::mem;
 
-use crate::kernel::get_hartid;
 use crate::memory::VirtualAddress;
-use crate::platform::QemuVirtMachine::HARTS;
+use crate::share::hart_local;
 use crate::trap::ThreadInterruptsStatus;
 
 use super::context_switch::KernelThreadYieldContext;
@@ -337,23 +336,6 @@ pub mod process_kernel_thread {
 
         loop {}
     }
-}
-
-struct HartLocal<T: Sync> {
-    values: [T; HARTS],
-}
-impl<T: Sync> HartLocal<T> {
-    fn get(&self) -> &T {
-        &self.values[get_hartid() as usize]
-    }
-}
-// TODO: make this more flexible wrt `HARTS`/repetition
-macro_rules! hart_local {
-    (static ref $N:ident : $T:ty = $e:expr;) => {
-        static $N: HartLocal<$T> = HartLocal {
-            values: [$e, $e, $e, $e],
-        };
-    };
 }
 
 // one per hart

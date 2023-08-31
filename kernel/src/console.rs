@@ -2,19 +2,21 @@
 
 // TODO: input
 
-use crate::device::uart::Uart;
-use crate::spinlock::Spinlock;
 use core::fmt::Write;
-use core::mem::MaybeUninit;
+
+use crate::device::uart::Uart;
+use crate::share::Global;
+use crate::spinlock::Spinlock;
 
 pub fn init(uart: &'static Uart) {
     let console = Console::new(uart);
     let console_lock = Spinlock::new(console);
-    unsafe { CONSOLE_SINGLETON.write(console_lock) };
+    CONSOLE_SINGLETON.init(console_lock);
 }
-static mut CONSOLE_SINGLETON: MaybeUninit<Spinlock<Console>> = MaybeUninit::uninit();
+static CONSOLE_SINGLETON: Global<Spinlock<Console>> =
+    Global::new("console already initialized", "console not initialized");
 pub fn get() -> &'static Spinlock<Console> {
-    unsafe { CONSOLE_SINGLETON.assume_init_mut() }
+    CONSOLE_SINGLETON.get()
 }
 
 pub struct Console {

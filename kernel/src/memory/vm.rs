@@ -7,7 +7,6 @@
 // TODO: flush TLB cache when modifying process page tables? (each hart has its own cache though)
 
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
 use core::{ptr, slice};
 
 use crate::exec::{context_switch::Trapframe, Process, ProcessId};
@@ -16,6 +15,7 @@ use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
 };
 use crate::riscv::s_csr;
+use crate::share::Global;
 
 pub use super::paging::{AccessControl, Permissions};
 use super::paging::{PageTable, PageTableEntry, RawPageTable, RawPageTableEntry};
@@ -42,9 +42,7 @@ pub fn init() {
     );
 
     let kernel_address_space = KernelAddressSpace::init();
-    unsafe {
-        KERNEL_ADDRESS_SPACE.write(kernel_address_space);
-    }
+    KERNEL_ADDRESS_SPACE.init(kernel_address_space);
 }
 
 /// Configures current hart to enable kernel page table mapping
@@ -89,10 +87,13 @@ pub fn has_mapped_kernel() -> bool {
     s_csr::satp().mode() != s_csr::SatpMode::Bare
 }
 
-static mut KERNEL_ADDRESS_SPACE: MaybeUninit<KernelAddressSpace> = MaybeUninit::uninit();
+static KERNEL_ADDRESS_SPACE: Global<KernelAddressSpace> = Global::new(
+    "kernel address space already initialized",
+    "kernel address space not initialized",
+);
 #[inline]
 fn get_kernel_address_space() -> &'static KernelAddressSpace {
-    unsafe { KERNEL_ADDRESS_SPACE.assume_init_ref() }
+    KERNEL_ADDRESS_SPACE.get()
 }
 
 /// Process and kernel address spaces are not supposed to cross over. This function returns level 2 indices of page entries that point to kernel subtables.
@@ -182,6 +183,7 @@ impl KernelAddressSpace {
         self.address_space.root_ppn()
     }
 }
+unsafe impl Sync for KernelAddressSpace {}
 
 #[derive(Copy, Clone, Debug)]
 enum CopyError {

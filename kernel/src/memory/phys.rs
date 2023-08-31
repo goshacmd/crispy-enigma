@@ -1,17 +1,22 @@
 //! Kernel's physical memory allocator singleton and associated functions
 // TODO: heap allocator based on Allocator so that kernel can use the heap for its internal needs, too?
 
+use crate::platform::QemuVirtMachine::{HEAP_END, HEAP_START};
+use crate::share::Global;
+
 use super::address::PhysicalAddress;
 pub use super::physical_page_allocator::{
     AllocationError, PhysicalPage, PhysicalPageAllocator, PhysicalPageBlock,
 };
 use super::PAGE_SIZE;
-use crate::platform::QemuVirtMachine::{HEAP_END, HEAP_START};
 
-static mut PHYSICAL_PAGE_ALLOCATOR: PhysicalPageAllocator = PhysicalPageAllocator::empty();
+static PHYSICAL_PAGE_ALLOCATOR: Global<PhysicalPageAllocator> = Global::new(
+    "page allocator already initialized",
+    "page allocator not initialized",
+);
 
-fn get_allocator() -> &'static mut PhysicalPageAllocator {
-    unsafe { &mut PHYSICAL_PAGE_ALLOCATOR }
+fn get_allocator() -> &'static PhysicalPageAllocator {
+    PHYSICAL_PAGE_ALLOCATOR.get()
 }
 
 /// Allocates a single 4096-byte page
@@ -57,9 +62,11 @@ pub fn stats() -> Stats {
 pub fn init() {
     assert!(PAGE_SIZE == 4096, "kmem: unsupported machine page size");
 
-    if let Err(err) = get_allocator().init(HEAP_START(), HEAP_END()) {
+    let mut allocator = PhysicalPageAllocator::empty();
+    if let Err(err) = allocator.init(HEAP_START(), HEAP_END()) {
         panic!("kmem: {}", err);
     }
+    PHYSICAL_PAGE_ALLOCATOR.init(allocator);
 }
 
 /// Dev helper

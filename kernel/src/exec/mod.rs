@@ -1,7 +1,6 @@
-use core::mem::MaybeUninit;
-
 use crate::program_loader;
 use crate::riscv::s_csr::Exception as CPUException;
+use crate::share::Global;
 
 pub mod context_switch;
 mod hart_exec_state;
@@ -15,14 +14,15 @@ use scheduler::RoundRobinScheduler;
 pub use hart_exec_state::{current_thread, process_kernel_thread, scheduler_thread, KernelThread};
 pub use process::{Process, ProcessId};
 
-static mut SCHEDULER: MaybeUninit<RoundRobinScheduler> = MaybeUninit::uninit();
+static SCHEDULER: Global<RoundRobinScheduler> =
+    Global::new("scheduler already initialized", "scheduler not initialized");
 fn get_scheduler() -> &'static RoundRobinScheduler {
-    unsafe { SCHEDULER.assume_init_mut() }
+    SCHEDULER.get()
 }
 
 pub fn init() {
     let scheduler = RoundRobinScheduler::new();
-    unsafe { SCHEDULER.write(scheduler) };
+    SCHEDULER.init(scheduler);
     let scheduler = get_scheduler();
 
     let (test_program_addr1, test_program_size1) = program_loader::load_test_program1();

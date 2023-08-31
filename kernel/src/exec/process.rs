@@ -40,9 +40,9 @@ pub enum ProcessTerminationCause {
 }
 
 fn get_next_pid() -> ProcessId {
-    static mut NEXT_PID: AtomicU64 = AtomicU64::new(1);
+    static NEXT_PID: AtomicU64 = AtomicU64::new(1);
 
-    let next = unsafe { &NEXT_PID }.fetch_add(1, Ordering::SeqCst);
+    let next = NEXT_PID.fetch_add(1, Ordering::SeqCst);
     ProcessId(next)
 }
 

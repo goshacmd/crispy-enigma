@@ -1,7 +1,6 @@
 //! Entry point of supervisor-mode kernel
 
 use core::arch::asm;
-use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console;
@@ -10,6 +9,7 @@ use crate::exec;
 use crate::kernel_allocator;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
+use crate::share::Global;
 use crate::spinlock::Spinlock;
 use crate::trap;
 
@@ -38,14 +38,19 @@ pub fn get_hartid() -> u8 {
     hartid
 }
 
-static mut UART_SINGLETON: MaybeUninit<Uart> = MaybeUninit::uninit();
+static UART_SINGLETON: Global<Uart> =
+    Global::new("uart already initialized", "uart not initialized");
+
 pub fn get_uart() -> &'static Uart {
-    unsafe { UART_SINGLETON.assume_init_mut() }
+    UART_SINGLETON.get()
 }
 
-static mut VIRTIO_BLK_SINGLETON: MaybeUninit<Spinlock<VirtIOBlk>> = MaybeUninit::uninit();
+static VIRTIO_BLK_SINGLETON: Global<Spinlock<VirtIOBlk>> = Global::new(
+    "virtio blk already initialized",
+    "virtio blk not initialized",
+);
 pub fn get_virtio_blk() -> &'static Spinlock<VirtIOBlk> {
-    unsafe { VIRTIO_BLK_SINGLETON.assume_init_mut() }
+    VIRTIO_BLK_SINGLETON.get()
 }
 
 pub fn handle_uart0_interrupt() {
@@ -73,7 +78,7 @@ pub extern "C" fn kmain() -> ! {
 
     if hartid == 0 {
         let uart = Uart::init(QemuVirtMachine::UART0);
-        unsafe { UART_SINGLETON.write(uart) };
+        UART_SINGLETON.init(uart);
 
         console::init(get_uart());
 
@@ -103,7 +108,7 @@ pub extern "C" fn kmain() -> ! {
         println!("  PLIC initialized");
 
         let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
-        unsafe { VIRTIO_BLK_SINGLETON.write(Spinlock::new(virtio_blk)) };
+        VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk));
         println!(
             "  block device initialized (capacity = {} kb)",
             get_virtio_blk().lock().capacity_kb()
