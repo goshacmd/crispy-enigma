@@ -35,10 +35,10 @@ impl KernelThread {
 
 /// Holds data that is meant to be shared between threads on the same hart, as a form of inter-thread communication
 /// (e.g. between the scheduler thread and kernel thread in user process)
-struct InterThreadCell<T> {
+struct InterThreadCell<T: Sync> {
     inner: UnsafeCell<T>,
 }
-impl<T> InterThreadCell<T> {
+impl<T: Sync> InterThreadCell<T> {
     pub const fn new(initial: T) -> Self {
         InterThreadCell {
             inner: UnsafeCell::new(initial),
@@ -56,7 +56,7 @@ impl<T> InterThreadCell<T> {
         drop(old);
     }
 }
-impl<T: Copy> InterThreadCell<T> {
+impl<T: Sync + Copy> InterThreadCell<T> {
     /// Returns a copy
     pub fn get(&self) -> T {
         unsafe { *self.inner.get() }
@@ -146,6 +146,7 @@ impl HartExecutionState {
         unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ as *mut _ }
     }
 }
+unsafe impl Sync for HartExecutionState {}
 
 #[derive(Clone, Copy, Debug)]
 enum CurrentExecutionState {
@@ -166,6 +167,7 @@ impl CurrentExecutionState {
         }
     }
 }
+unsafe impl Sync for CurrentExecutionState {}
 
 /// Utilities that make sense on any kernel thread
 pub mod current_thread {
@@ -337,15 +339,29 @@ pub mod process_kernel_thread {
     }
 }
 
+struct HartLocal<T: Sync> {
+    values: [T; HARTS],
+}
+impl<T: Sync> HartLocal<T> {
+    fn get(&self) -> &T {
+        &self.values[get_hartid() as usize]
+    }
+}
+// TODO: make this more flexible wrt `HARTS`/repetition
+macro_rules! hart_local {
+    (static ref $N:ident : $T:ty = $e:expr;) => {
+        static $N: HartLocal<$T> = HartLocal {
+            values: [$e, $e, $e, $e],
+        };
+    };
+}
+
 // one per hart
-static mut HART_EXECUTION_STATES: [HartExecutionState; HARTS] = [
-    HartExecutionState::new(),
-    HartExecutionState::new(),
-    HartExecutionState::new(),
-    HartExecutionState::new(),
-];
+hart_local! {
+    static ref HART_EXECUTION_STATE: HartExecutionState = HartExecutionState::new();
+}
 // `HART_EXECUTION_STATES` is not meant to be used directly, but via this getter fn
 #[inline]
 fn get_current_hart_exec_state() -> &'static HartExecutionState {
-    unsafe { &mut HART_EXECUTION_STATES[get_hartid() as usize] }
+    &HART_EXECUTION_STATE.get()
 }

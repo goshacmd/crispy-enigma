@@ -36,6 +36,7 @@ impl<T> Spinlock<T> {
         self.raw_lock.release();
     }
 }
+unsafe impl<T> Sync for Spinlock<T> {}
 
 pub struct SpinlockGuard<'a, T> {
     lock: &'a Spinlock<T>,
