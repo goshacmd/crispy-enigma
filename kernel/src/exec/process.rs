@@ -50,7 +50,7 @@ pub struct Process {
     pub pid: ProcessId,
     pub status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
-    kernel_thread: KernelThread,
+    kernel_trampoline_thread: KernelThread,
 }
 impl Process {
     #[inline]
@@ -69,8 +69,8 @@ impl Process {
     }
 
     #[inline]
-    pub fn kernel_thread(&self) -> &KernelThread {
-        &self.kernel_thread
+    pub fn kernel_trampoline_thread(&self) -> &KernelThread {
+        &self.kernel_trampoline_thread
     }
 }
 
@@ -89,12 +89,13 @@ pub fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Pro
     let memory = vm::ProcessVirtualMemory::new_with_program(program)
         .expect("could not allocate memory for the process");
 
-    let kernel_thread = KernelThread::process_kernel_thread(memory.kernel_stack_start_virt_addr());
+    let kernel_trampoline_thread =
+        KernelThread::process_kernel_trampoline_thread(memory.kernel_stack_start_virt_addr());
 
     Process {
         pid: get_next_pid(),
         status: ProcessStatus::Runnable,
         memory,
-        kernel_thread,
+        kernel_trampoline_thread,
     }
 }

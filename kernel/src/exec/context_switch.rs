@@ -90,7 +90,7 @@ pub struct Trapframe {
 
     pub pc: usize,               // 248
     pub kernel_thread_sp: usize, // 256
-    pub kernel_hartid: usize,    // 264
+    pub hartid: usize,           // 264
 }
 
 #[inline]

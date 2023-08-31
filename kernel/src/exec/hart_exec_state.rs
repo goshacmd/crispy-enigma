@@ -22,7 +22,7 @@ impl KernelThread {
         }
     }
 
-    pub fn process_kernel_thread(kernel_stack_start: VirtualAddress) -> Self {
+    pub fn process_kernel_trampoline_thread(kernel_stack_start: VirtualAddress) -> Self {
         KernelThread {
             yield_context: KernelThreadYieldContext::with_ra_and_sp(
                 process_kernel_thread::switch_to_user_mode,
@@ -96,26 +96,27 @@ impl<T> ThreadLocal<T> {
 /// 2) the task (process) that is currently being executed, if any
 struct HartExecutionState {
     current_process: InterThreadCell<CurrentProcessState>,
-    main_thread: KernelThread,
+    // each hart has its own scheduler thread that is never moved to other harts
+    scheduler_thread: KernelThread,
 }
 impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
             current_process: InterThreadCell::new(CurrentProcessState::None),
-            main_thread: KernelThread::hart_scheduler_thread(),
+            scheduler_thread: KernelThread::hart_scheduler_thread(),
         }
     }
 
     #[inline]
     fn get_scheduler_kernel_thread_yield_context_ptr(&self) -> *mut KernelThreadYieldContext {
-        &self.main_thread.yield_context as *const _ as *mut _
+        &self.scheduler_thread.yield_context as *const _ as *mut _
     }
 
     #[inline]
     fn get_current_process_kernel_thread_context_ptr(&self) -> *mut KernelThreadYieldContext {
         unsafe {
             &(&*self.current_process.get().unwrap_current_process_ptr())
-                .kernel_thread()
+                .kernel_trampoline_thread()
                 .yield_context as *const _ as *mut _
         }
     }
@@ -123,7 +124,7 @@ impl HartExecutionState {
 
 #[derive(Clone, Copy, Debug)]
 enum CurrentProcessState {
-    /// no process is currently running on the hart - which means the main thread is currently active
+    /// no process is currently running on the hart - which means the main (scheduler) thread is currently active
     None,
     /// a process is currently running on the hart (either in user mode or its kernel thread)
     // TODO: replace pointer to process with ref, maybe?
@@ -153,9 +154,11 @@ pub mod current_thread {
         let exec_state = get_current_hart_exec_state();
         match exec_state.current_process.get() {
             CurrentProcessState::Running(process_ptr) => {
-                &unsafe { &*process_ptr }.kernel_thread().interrupts_status
+                &unsafe { &*process_ptr }
+                    .kernel_trampoline_thread()
+                    .interrupts_status
             }
-            _ => &exec_state.main_thread.interrupts_status,
+            _ => &exec_state.scheduler_thread.interrupts_status,
         }
     }
 
@@ -278,8 +281,8 @@ pub mod process_kernel_thread {
             .unwrap_current_process_ptr()
     }
 
-    /// When main thread runs this process thread again, execution will resume after `switch_to_main_kernel_thread` callsite
-    unsafe fn switch_to_main_kernel_thread(poll_result: ProcessPollResult) {
+    /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
+    unsafe fn switch_to_scheduler_thread(poll_result: ProcessPollResult) {
         let exec_state = get_current_hart_exec_state();
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
         let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
@@ -310,7 +313,7 @@ pub mod process_kernel_thread {
             }
         });
 
-        unsafe { switch_to_main_kernel_thread(poll_result) };
+        unsafe { switch_to_scheduler_thread(poll_result) };
     }
 
     pub fn switch_to_user_mode() -> ! {
@@ -334,7 +337,7 @@ pub mod process_kernel_thread {
         s_csr::set_sepc(unsafe { (*trapframe).pc as u64 });
         // set kernel attrs
         unsafe {
-            (*trapframe).kernel_hartid = get_hartid() as usize;
+            (*trapframe).hartid = get_hartid() as usize;
             (*trapframe).kernel_thread_sp = kernel_sp.as_usize();
         }
 
