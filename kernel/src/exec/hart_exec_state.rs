@@ -145,7 +145,7 @@ impl HartExecutionState {
 
     /// Resets current hart status and returns poll result.
     /// Will panic if there was no current process that has set its poll result previously
-    fn pop_process_poll_result(&self) -> ProcessPollResult {
+    fn pop_process(&self) -> ProcessPollResult {
         let prev = self.current.replace(CurrentExecutionState::Scheduler);
         match prev {
             CurrentExecutionState::ProcessPollDone(poll_result) => poll_result,
@@ -288,7 +288,7 @@ pub mod scheduler_thread {
 
         f();
 
-        let poll_result = exec_state.pop_process_poll_result();
+        let poll_result = exec_state.pop_process();
         vm::activate_kernel_page_table();
         poll_result
     }
