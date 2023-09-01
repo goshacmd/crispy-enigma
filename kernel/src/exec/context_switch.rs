@@ -341,7 +341,7 @@ macro_rules! save_user_registers_in_trapframe {
     };
 }
 
-// call this when switching from user mode to supervisor mode (most likely in an interrupt handler)
+// call this when switching from user mode to supervisor mode in an interrupt handler
 macro_rules! user_to_supervisor_switch {
     () => {
         concat!(

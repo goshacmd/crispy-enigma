@@ -5,7 +5,7 @@ use crate::memory::VirtualAddress;
 use crate::share::hart_local;
 use crate::trap::ThreadInterruptsStatus;
 
-use super::context_switch::KernelThreadYieldContext;
+use super::context_switch::{KernelThreadYieldContext, Trapframe};
 use super::process::{Process, ProcessPollResult};
 
 /// Kernel threads have their own context (callee-saved registers, sp, ra) + their own thread locals
@@ -21,6 +21,34 @@ impl SchedulerThread {
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
     }
+}
+
+// TODO: implement per-hart worker threads, might need a specialized trapframe structure
+struct WorkerThread {
+    pc: usize,
+    sp: usize,
+    yield_context: KernelThreadYieldContext,
+    interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
+}
+impl WorkerThread {
+    fn new() -> Self {
+        WorkerThread {
+            pc: worker_entry as usize,
+            sp: 0,
+            yield_context: KernelThreadYieldContext::empty(),
+            interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
+        };
+        todo!("sp");
+    }
+
+    pub fn set_pc(&mut self, pc: usize) {
+        self.pc = pc;
+    }
+}
+
+extern "C" fn worker_entry() -> ! {
+    todo!();
+    loop {}
 }
 
 pub struct ProcessTrampolineKernelThread {
@@ -104,11 +132,13 @@ struct HartExecutionState {
     current: InterThreadCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: SchedulerThread,
+    worker_thread: WorkerThread,
 }
 impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
             current: InterThreadCell::new(CurrentExecutionState::Scheduler),
+            worker_thread: WorkerThread::new(),
             scheduler_thread: SchedulerThread::new(),
         }
     }
@@ -141,9 +171,33 @@ impl HartExecutionState {
         self.current.get().current_process_ptr().is_some()
     }
 
+    fn put_worker(&self) {
+        self.current.set(CurrentExecutionState::Worker);
+    }
+
+    fn pop_worker(&self) {
+        self.current.set(CurrentExecutionState::Scheduler);
+    }
+
+    fn get_worker_ptr(&self) -> *mut WorkerThread {
+        &self.worker_thread as *const _ as *mut _
+    }
+
+    fn is_running_worker(&self) -> bool {
+        match self.current.get() {
+            CurrentExecutionState::Worker => true,
+            _ => false,
+        }
+    }
+
     #[inline]
     fn get_scheduler_kernel_thread_yield_context_ptr(&self) -> *mut KernelThreadYieldContext {
         &self.scheduler_thread.yield_context as *const _ as *mut _
+    }
+
+    #[inline]
+    fn get_worker_kernel_thread_yield_context_ptr(&self) -> *mut KernelThreadYieldContext {
+        &self.worker_thread.yield_context as *const _ as *mut _
     }
 
     #[inline]
@@ -156,8 +210,10 @@ unsafe impl Sync for HartExecutionState {}
 
 #[derive(Clone, Copy, Debug)]
 enum CurrentExecutionState {
-    /// no process is currently running on the hart - which means the main (scheduler) thread is currently active
+    /// no process or thread is currently running on the hart - which means the main (scheduler) thread is currently active
     Scheduler,
+    // hart worker thread is currently running on the hart
+    Worker,
     /// a process is currently running on the hart (either in user mode or its kernel thread)
     // TODO: replace pointer to process with ref, maybe?
     ProcessRunning(*mut Process),

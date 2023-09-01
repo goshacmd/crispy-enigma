@@ -32,6 +32,9 @@ pub mod QemuVirtMachine {
     // only available inside user process address space
     pub const KERNEL_STACK_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x20_0000_0000);
 
+    // per-hart worker threads inside kernel have their stacks starting at this address
+    pub const WORKER_THREAD_STACK_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x10_0000_0000);
+
     #[inline]
     /// Transform a physical memory-mapped IO device address into the virtual one.
     /// This is necessary because the kernel remaps MMIO to higher addresses.

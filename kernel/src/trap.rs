@@ -16,7 +16,6 @@ use crate::riscv::{
     m_csr::{TrapMode, Tvec},
     s_csr::{self, STrap},
 };
-use crate::spinlock::Spinlock;
 use crate::time::record_tick_in_interrupt;
 
 pub fn init() {}

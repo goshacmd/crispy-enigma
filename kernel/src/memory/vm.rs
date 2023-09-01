@@ -12,7 +12,8 @@ use core::{ptr, slice};
 use crate::exec::{context_switch::Trapframe, Process, ProcessId};
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
-    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
+    self, map_mmio_addr, map_physical_addr, HARTS, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
+    WORKER_THREAD_STACK_VIRT_ADDR,
 };
 use crate::riscv::s_csr;
 use crate::share::Global;
@@ -109,6 +110,7 @@ fn non_kernel_level2_indices() -> impl Iterator<Item = usize> {
 
 pub struct KernelAddressSpace {
     address_space: AddressSpace,
+    worker_stacks: [MemorySegment; HARTS],
 }
 impl KernelAddressSpace {
     fn init() -> Self {
@@ -175,12 +177,44 @@ impl KernelAddressSpace {
 
         // TODO: other mappings? (other devices, kernel stack for each process, etc)
 
-        KernelAddressSpace { address_space }
+        // create stack pages for each hart's worker threads
+        let worker_stack_guard_pages = 1;
+        let worker_stack_pages = 1;
+        let mut worker_stacks: [MemorySegment; HARTS] = core::array::from_fn(|_| MemorySegment {
+            start_vpn: VPN::from_value(0),
+            pages: 0,
+        });
+        for (idx, stack_segment) in worker_stacks.iter_mut().enumerate() {
+            let phys_block = phys::alloc_block(worker_stack_pages)
+                .expect("vm: could not allocate worker stack pages");
+            let base_vpn = WORKER_THREAD_STACK_VIRT_ADDR.vpn();
+            let vpn = base_vpn.offset_by(idx * (worker_stack_pages + worker_stack_guard_pages));
+            address_space
+                .map_many_pages(
+                    vpn,
+                    phys_block.addr().ppn(),
+                    worker_stack_pages,
+                    Permissions::ReadWrite,
+                    AccessControl::SupervisorOnly,
+                )
+                .expect("vm: could not map worker stack pages");
+            stack_segment.pages = worker_stack_pages;
+            stack_segment.start_vpn = vpn;
+        }
+
+        KernelAddressSpace {
+            address_space,
+            worker_stacks,
+        }
     }
 
     #[inline]
     fn root_ppn(&self) -> PPN {
         self.address_space.root_ppn()
+    }
+
+    fn worker_thread_stack_start_addr(&self, hartid: usize) -> VirtualAddress {
+        self.worker_stacks[hartid].end_virt_addr()
     }
 }
 unsafe impl Sync for KernelAddressSpace {}
