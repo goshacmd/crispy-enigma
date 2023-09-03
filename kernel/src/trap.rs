@@ -7,9 +7,7 @@ use crate::exec::context_switch::{
     restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
     user_to_supervisor_switch,
 };
-use crate::exec::{
-    self, current_thread, process_kernel_thread, syscall::handle_syscall, yield_to_scheduler,
-};
+use crate::exec::{self, current_thread, process_kernel_thread, syscall::handle_syscall};
 use crate::kernel::{get_hartid, handle_uart0_interrupt, handle_virtio0_interrupt};
 use crate::platform::QemuVirtMachine;
 use crate::riscv::{
@@ -158,8 +156,8 @@ extern "C" fn s_kernel_trap_handler() {
             s_csr::Interrupt::SupervisorSoft => {
                 handle_clock_interrupt();
 
-                if current_thread::is_running_worker() {
-                    exec::yield_worker_to_scheduler();
+                if current_thread::is_running_kernel_thread() {
+                    exec::yield_kernel_thread_to_scheduler();
                 }
 
                 // TODO: decide if we want to give up CPU now, but only if there is a currently-running user process
@@ -173,7 +171,7 @@ extern "C" fn s_kernel_trap_handler() {
         },
         STrap::Exception(exc) => {
             // TODO: handle exceptions in kernel and user code differently
-            panic!("kernel exception occurred: {:?}", exc)
+            panic!("kernel exception occurred: {:?}, pc: {:x}", exc, sepc);
         }
     }
 
@@ -204,7 +202,7 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
                 handle_clock_interrupt();
 
                 // TODO: decide if we want to give up CPU now
-                yield_to_scheduler();
+                exec::yield_process_to_scheduler();
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),

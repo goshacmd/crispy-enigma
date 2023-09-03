@@ -2,16 +2,17 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use core::ops::DerefMut;
 
-use crate::exec::WorkerThread;
 use crate::kernel::get_hartid;
 use crate::memory::vm;
 use crate::spinlock::Spinlock;
 use crate::trap;
 
+use super::hart_exec_state::KernelThread;
 use super::process::{
     Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
 };
 use super::scheduler_thread;
+use super::worker::worker;
 
 // WIP
 // TODO: kill processes on exceptions (& log?)
@@ -66,7 +67,7 @@ impl RoundRobinScheduler {
     pub fn scheduler(&self) -> ! {
         let hartid = get_hartid();
 
-        let mut worker_thread = WorkerThread::new(vm::worker_thread_stack_start(hartid));
+        let mut worker_thread = KernelThread::new(worker, vm::worker_thread_stack_start(hartid));
 
         loop {
             trap::interrupts_on();

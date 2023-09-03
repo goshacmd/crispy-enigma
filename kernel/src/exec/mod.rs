@@ -7,14 +7,14 @@ mod hart_exec_state;
 mod process;
 mod scheduler;
 pub mod syscall;
-mod worker;
+pub mod worker;
 
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
 pub use hart_exec_state::{
-    current_thread, process_kernel_thread, scheduler_thread, worker_thread,
-    ProcessTrampolineKernelThread, WorkerThread,
+    current_thread, kernel_thread, process_kernel_thread, scheduler_thread, KernelThread,
+    ProcessTrampolineKernelThread,
 };
 pub use process::{Process, ProcessId};
 
@@ -46,13 +46,13 @@ pub fn scheduler() -> ! {
     scheduler.scheduler();
 }
 
-pub fn yield_to_scheduler() {
+pub fn yield_process_to_scheduler() {
     process_kernel_thread::yield_to_main(ProcessPollResult::Pending);
 }
 
-pub fn yield_worker_to_scheduler() {
+pub fn yield_kernel_thread_to_scheduler() {
     unsafe {
-        worker_thread::switch_to_scheduler_thread();
+        kernel_thread::switch_to_scheduler_thread();
     }
 }
 
