@@ -1,4 +1,6 @@
+use core::future::Future;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use core::task::{Context, Poll};
 
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,7 +14,7 @@ impl Time {
 }
 
 const TICKS_PER_SEC: usize = 10;
-pub fn secs_between_ticks(later: Ticks, earlier: Ticks) -> usize {
+fn secs_between_ticks(later: Ticks, earlier: Ticks) -> usize {
     (later.0 - earlier.0) / TICKS_PER_SEC
 }
 
@@ -20,4 +22,28 @@ static TICKS: AtomicUsize = AtomicUsize::new(0);
 
 pub fn record_tick_in_interrupt() {
     TICKS.fetch_add(1, Ordering::SeqCst);
+}
+
+struct SleepFuture {
+    secs: usize,
+    ticks_at_start: Ticks,
+}
+impl Future for SleepFuture {
+    type Output = ();
+
+    fn poll(self: core::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let ticks_now = Time::ticks();
+        let seconds = secs_between_ticks(ticks_now, self.ticks_at_start);
+        if seconds >= self.secs {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+pub fn sleep(secs: usize) -> impl Future<Output = ()> {
+    SleepFuture {
+        secs,
+        ticks_at_start: Time::ticks(),
+    }
 }

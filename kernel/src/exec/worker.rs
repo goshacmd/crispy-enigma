@@ -3,7 +3,7 @@ use core::future::Future;
 use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
 use crate::kernel::get_hartid;
-use crate::time;
+use crate::time::sleep;
 
 // TODO: proper executor, etc
 // TODO: make scheduler only run this thread when at least one task is ready to be run?
@@ -69,28 +69,5 @@ async fn task1(hartid: u8) {
     for i in 0..100 {
         println!("i {} (hart {})", i, hartid);
         sleep(1).await;
-    }
-}
-
-struct SleepFuture {
-    secs: usize,
-    ticks_at_start: time::Ticks,
-}
-impl core::future::Future for SleepFuture {
-    type Output = ();
-    fn poll(self: core::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let ticks_now = time::Time::ticks();
-        let seconds = time::secs_between_ticks(ticks_now, self.ticks_at_start);
-        if seconds >= self.secs {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    }
-}
-fn sleep(secs: usize) -> SleepFuture {
-    SleepFuture {
-        secs,
-        ticks_at_start: time::Time::ticks(),
     }
 }
