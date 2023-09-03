@@ -158,11 +158,15 @@ extern "C" fn s_kernel_trap_handler() {
             s_csr::Interrupt::SupervisorSoft => {
                 handle_clock_interrupt();
 
+                if current_thread::is_running_worker() {
+                    exec::yield_worker_to_scheduler();
+                }
+
                 // TODO: decide if we want to give up CPU now, but only if there is a currently-running user process
                 // FIXME: not exactly being used at all rn
-                if current_thread::is_running_process() {
-                    yield_to_scheduler();
-                }
+                // if current_thread::is_running_process() {
+                //     yield_to_scheduler();
+                // }
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other kernel interrupt: {:?}", int),

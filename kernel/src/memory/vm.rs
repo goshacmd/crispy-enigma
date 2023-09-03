@@ -71,6 +71,10 @@ pub fn activate_process_page_table(proc: &Process) {
     s_csr::set_satp(satp);
 }
 
+pub fn worker_thread_stack_start(hartid: u8) -> VirtualAddress {
+    get_kernel_address_space().worker_stacks[hartid as usize].end_virt_addr()
+}
+
 struct Asid(u16);
 fn pid_to_vm_asid(pid: ProcessId) -> Asid {
     // TODO: pid (`u64`) might be larger than `asid` (`u16`), this should be handled somehow
@@ -107,6 +111,9 @@ fn non_kernel_level2_indices() -> impl Iterator<Item = usize> {
     let kernel_address_space = get_kernel_address_space();
     (0..512).filter(|idx| !kernel_address_space.address_space.root.nth(*idx).valid())
 }
+
+const WORKER_STACK_GUARD_PAGES: usize = 1;
+const WORKER_STACK_PAGES: usize = 1;
 
 pub struct KernelAddressSpace {
     address_space: AddressSpace,
@@ -178,27 +185,25 @@ impl KernelAddressSpace {
         // TODO: other mappings? (other devices, kernel stack for each process, etc)
 
         // create stack pages for each hart's worker threads
-        let worker_stack_guard_pages = 1;
-        let worker_stack_pages = 1;
         let mut worker_stacks: [MemorySegment; HARTS] = core::array::from_fn(|_| MemorySegment {
             start_vpn: VPN::from_value(0),
             pages: 0,
         });
         for (idx, stack_segment) in worker_stacks.iter_mut().enumerate() {
-            let phys_block = phys::alloc_block(worker_stack_pages)
+            let phys_block = phys::alloc_block(WORKER_STACK_PAGES)
                 .expect("vm: could not allocate worker stack pages");
             let base_vpn = WORKER_THREAD_STACK_VIRT_ADDR.vpn();
-            let vpn = base_vpn.offset_by(idx * (worker_stack_pages + worker_stack_guard_pages));
+            let vpn = base_vpn.offset_by(idx * (WORKER_STACK_PAGES + WORKER_STACK_GUARD_PAGES));
             address_space
                 .map_many_pages(
                     vpn,
                     phys_block.addr().ppn(),
-                    worker_stack_pages,
+                    WORKER_STACK_PAGES,
                     Permissions::ReadWrite,
                     AccessControl::SupervisorOnly,
                 )
                 .expect("vm: could not map worker stack pages");
-            stack_segment.pages = worker_stack_pages;
+            stack_segment.pages = WORKER_STACK_PAGES;
             stack_segment.start_vpn = vpn;
         }
 

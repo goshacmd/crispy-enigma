@@ -2,7 +2,9 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use core::ops::DerefMut;
 
+use crate::exec::WorkerThread;
 use crate::kernel::get_hartid;
+use crate::memory::vm;
 use crate::spinlock::Spinlock;
 use crate::trap;
 
@@ -63,7 +65,15 @@ impl RoundRobinScheduler {
 
     pub fn scheduler(&self) -> ! {
         let hartid = get_hartid();
+
+        let mut worker_thread = WorkerThread::new(vm::worker_thread_stack_start(hartid));
+
         loop {
+            trap::interrupts_on();
+            // every other timeslice, run the worker
+            // TODO: better scheduling of worker threads
+            scheduler_thread::run_worker_thread_for_timeslice(&mut worker_thread as *mut _);
+
             trap::interrupts_on();
 
             // FIXME: RUST WEIRD: if i log `trap::interrupts_enabled()` here, it will be false

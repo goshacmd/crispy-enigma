@@ -1,15 +1,17 @@
 use core::cell::UnsafeCell;
 use core::mem;
 
-use crate::memory::VirtualAddress;
+use crate::kernel::get_hartid;
+use crate::memory::{vm, VirtualAddress};
 use crate::share::hart_local;
 use crate::trap::ThreadInterruptsStatus;
 
-use super::context_switch::{KernelThreadYieldContext, Trapframe};
+use super::context_switch::KernelThreadYieldContext;
 use super::process::{Process, ProcessPollResult};
+use super::worker::worker;
 
 /// Kernel threads have their own context (callee-saved registers, sp, ra) + their own thread locals
-/// Separate structs for scheduler thread & process trampoline thread
+/// Separate structs for scheduler thread, worker thread, & process trampoline thread
 struct SchedulerThread {
     yield_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
@@ -23,31 +25,24 @@ impl SchedulerThread {
     }
 }
 
-// TODO: implement per-hart worker threads, might need a specialized trapframe structure
-struct WorkerThread {
-    pc: usize,
-    sp: usize,
+pub struct WorkerThread {
     yield_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
 impl WorkerThread {
-    fn new() -> Self {
+    pub fn new(stack_start: VirtualAddress) -> Self {
         WorkerThread {
-            pc: worker_entry as usize,
-            sp: 0,
-            yield_context: KernelThreadYieldContext::empty(),
+            yield_context: KernelThreadYieldContext::with_ra_and_sp(
+                worker_thread::switch_to_worker_thread_first_time,
+                stack_start,
+            ),
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
-        };
-        todo!("sp");
-    }
-
-    pub fn set_pc(&mut self, pc: usize) {
-        self.pc = pc;
+        }
     }
 }
 
 extern "C" fn worker_entry() -> ! {
-    todo!();
+    worker();
     loop {}
 }
 
@@ -132,13 +127,11 @@ struct HartExecutionState {
     current: InterThreadCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: SchedulerThread,
-    worker_thread: WorkerThread,
 }
 impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
             current: InterThreadCell::new(CurrentExecutionState::Scheduler),
-            worker_thread: WorkerThread::new(),
             scheduler_thread: SchedulerThread::new(),
         }
     }
@@ -148,19 +141,23 @@ impl HartExecutionState {
     fn pop_process(&self) -> ProcessPollResult {
         let prev = self.current.replace(CurrentExecutionState::Scheduler);
         match prev {
-            CurrentExecutionState::ProcessPollDone(poll_result) => poll_result,
+            CurrentExecutionState::Process(ExecutingProcess::PollDone(poll_result)) => poll_result,
             _ => panic!("No current yielded process"),
         }
     }
 
     fn put_process(&self, process_ptr: *mut Process) {
         self.current
-            .set(CurrentExecutionState::ProcessRunning(process_ptr));
+            .set(CurrentExecutionState::Process(ExecutingProcess::Running(
+                process_ptr,
+            )));
     }
 
     fn set_poll_result(&self, poll_result: ProcessPollResult) {
         self.current
-            .set(CurrentExecutionState::ProcessPollDone(poll_result));
+            .set(CurrentExecutionState::Process(ExecutingProcess::PollDone(
+                poll_result,
+            )));
     }
 
     fn current_process_ptr(&self) -> Option<*mut Process> {
@@ -171,23 +168,23 @@ impl HartExecutionState {
         self.current.get().current_process_ptr().is_some()
     }
 
-    fn put_worker(&self) {
-        self.current.set(CurrentExecutionState::Worker);
+    fn put_worker(&self, worker_thread_ptr: *mut WorkerThread) {
+        self.current
+            .set(CurrentExecutionState::Worker(ExecutingWorker::Running(
+                worker_thread_ptr,
+            )));
     }
 
     fn pop_worker(&self) {
         self.current.set(CurrentExecutionState::Scheduler);
     }
 
-    fn get_worker_ptr(&self) -> *mut WorkerThread {
-        &self.worker_thread as *const _ as *mut _
+    fn current_worker_ptr(&self) -> Option<*mut WorkerThread> {
+        self.current.get().current_worker_thread_ptr()
     }
 
     fn is_running_worker(&self) -> bool {
-        match self.current.get() {
-            CurrentExecutionState::Worker => true,
-            _ => false,
-        }
+        self.current.get().current_worker_thread_ptr().is_some()
     }
 
     #[inline]
@@ -197,7 +194,8 @@ impl HartExecutionState {
 
     #[inline]
     fn get_worker_kernel_thread_yield_context_ptr(&self) -> *mut KernelThreadYieldContext {
-        &self.worker_thread.yield_context as *const _ as *mut _
+        let worker_thread_ptr = self.current_worker_ptr().expect("no current worker thread");
+        unsafe { &(&*worker_thread_ptr).yield_context as *const _ as *mut _ }
     }
 
     #[inline]
@@ -209,22 +207,44 @@ impl HartExecutionState {
 unsafe impl Sync for HartExecutionState {}
 
 #[derive(Clone, Copy, Debug)]
+enum ExecutingProcess {
+    /// a process is currently running on the hart
+    // TODO: replace pointer to process with ref, maybe?
+    Running(*mut Process),
+    /// a process is done running for the timeslice, and ProcessPollResult represents information about latest execution status of the process
+    /// (such as whether it needs to be scheduled again, wait on something, has exited, etc)
+    PollDone(ProcessPollResult),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ExecutingWorker {
+    Running(*mut WorkerThread),
+}
+
+#[derive(Clone, Copy, Debug)]
 enum CurrentExecutionState {
     /// no process or thread is currently running on the hart - which means the main (scheduler) thread is currently active
     Scheduler,
-    // hart worker thread is currently running on the hart
-    Worker,
-    /// a process is currently running on the hart (either in user mode or its kernel thread)
-    // TODO: replace pointer to process with ref, maybe?
-    ProcessRunning(*mut Process),
-    /// a process is done running for the timeslice, and ProcessPollResult represents information about latest execution status of the process
-    /// (such as whether it needs to be scheduled again, wait on something, has exited, etc)
-    ProcessPollDone(ProcessPollResult),
+    /// hart worker thread is currently running on the hart
+    Worker(ExecutingWorker),
+    /// a process is currently running on the hart
+    Process(ExecutingProcess),
 }
 impl CurrentExecutionState {
     fn current_process_ptr(&self) -> Option<*mut Process> {
         match self {
-            CurrentExecutionState::ProcessRunning(process_ptr) => Some(*process_ptr),
+            CurrentExecutionState::Process(ExecutingProcess::Running(process_ptr)) => {
+                Some(*process_ptr)
+            }
+            _ => None,
+        }
+    }
+
+    fn current_worker_thread_ptr(&self) -> Option<*mut WorkerThread> {
+        match self {
+            CurrentExecutionState::Worker(ExecutingWorker::Running(worker_thread_ptr)) => {
+                Some(*worker_thread_ptr)
+            }
             _ => None,
         }
     }
@@ -234,17 +254,21 @@ unsafe impl Sync for CurrentExecutionState {}
 /// Utilities that make sense on any kernel thread
 pub mod current_thread {
     use super::{
-        get_current_hart_exec_state, CurrentExecutionState, ThreadInterruptsStatus, ThreadLocal,
+        get_current_hart_exec_state, CurrentExecutionState, ExecutingProcess, ExecutingWorker,
+        ThreadInterruptsStatus, ThreadLocal,
     };
 
     // 'static within current thread's execution context, since it exists as long as the thread dose
     pub fn get_current_thread_interrupts_status() -> &'static ThreadLocal<ThreadInterruptsStatus> {
         let exec_state = get_current_hart_exec_state();
         match exec_state.current.get() {
-            CurrentExecutionState::ProcessRunning(process_ptr) => {
+            CurrentExecutionState::Process(ExecutingProcess::Running(process_ptr)) => {
                 &unsafe { &*process_ptr }
                     .kernel_trampoline_thread()
                     .interrupts_status
+            }
+            CurrentExecutionState::Worker(ExecutingWorker::Running(worker_thread_ptr)) => {
+                &unsafe { &*worker_thread_ptr }.interrupts_status
             }
             _ => &exec_state.scheduler_thread.interrupts_status,
         }
@@ -253,6 +277,11 @@ pub mod current_thread {
     pub fn is_running_process() -> bool {
         let exec_state = get_current_hart_exec_state();
         exec_state.is_running_process()
+    }
+
+    pub fn is_running_worker() -> bool {
+        let exec_state = get_current_hart_exec_state();
+        exec_state.is_running_worker()
     }
 }
 
@@ -264,7 +293,9 @@ pub mod scheduler_thread {
     use crate::trap::interrupts_off;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
-    use super::{current_thread, get_current_hart_exec_state, Process, ProcessPollResult};
+    use super::{
+        current_thread, get_current_hart_exec_state, Process, ProcessPollResult, WorkerThread,
+    };
 
     /// Will return once process kernel thread yields
     unsafe fn switch_to_process_kernel_thread() {
@@ -274,6 +305,17 @@ pub mod scheduler_thread {
 
         fence(Ordering::SeqCst);
         yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
+        fence(Ordering::SeqCst);
+    }
+
+    /// Will return once worker thread yields
+    unsafe fn switch_to_worker_thread() {
+        let exec_state = get_current_hart_exec_state();
+        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
+        let worker_thread_context = exec_state.get_worker_kernel_thread_yield_context_ptr();
+
+        fence(Ordering::SeqCst);
+        yield_hart_to_kernel_thread(scheduler_thread_context, worker_thread_context);
         fence(Ordering::SeqCst);
     }
 
@@ -306,6 +348,69 @@ pub mod scheduler_thread {
         with_process(process_ptr, || {
             unsafe { switch_to_process_kernel_thread() };
         })
+    }
+
+    pub fn run_worker_thread_for_timeslice(worker_thread_ptr: *mut WorkerThread) {
+        interrupts_off();
+
+        // TODO: is this needed in case of worker threads?
+        current_thread::get_current_thread_interrupts_status().with(|int_status| {
+            if int_status.num_pauses > 1 {
+                println!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", int_status.num_pauses);
+                loop {}
+            }
+        });
+
+        let hart_exec = get_current_hart_exec_state();
+        hart_exec.put_worker(worker_thread_ptr);
+
+        unsafe {
+            switch_to_worker_thread();
+        }
+
+        hart_exec.pop_worker();
+    }
+}
+
+pub mod worker_thread {
+    use core::arch::asm;
+    use core::sync::atomic::{fence, Ordering};
+
+    use crate::riscv::s_csr;
+    use crate::trap::interrupts_off;
+
+    use super::super::context_switch::yield_hart_to_kernel_thread;
+    use super::{current_thread, get_current_hart_exec_state, worker_entry};
+
+    /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
+    pub unsafe fn switch_to_scheduler_thread() {
+        let exec_state = get_current_hart_exec_state();
+        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
+        let worker_thread_context = exec_state.get_worker_kernel_thread_yield_context_ptr();
+
+        exec_state.pop_worker();
+
+        fence(Ordering::SeqCst);
+        yield_hart_to_kernel_thread(worker_thread_context, scheduler_thread_context);
+        fence(Ordering::SeqCst);
+    }
+
+    pub fn switch_to_worker_thread_first_time() -> ! {
+        interrupts_off();
+        // return to supervisor mode with interrupts enabled
+        s_csr::set_sstatus(
+            s_csr::sstatus()
+                .set_spp(s_csr::SPP::Supervisor)
+                .set_spie(true),
+        );
+
+        let pc = worker_entry as usize;
+        // set program counter
+        s_csr::set_sepc(pc as u64);
+
+        unsafe {
+            asm!("sret", options(noreturn));
+        }
     }
 }
 
