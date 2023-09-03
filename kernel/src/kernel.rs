@@ -25,6 +25,7 @@ use crate::trap;
 // - guard pages to detect kernel's own stack overflow
 // - fix clippy warns
 // - per-hart worker threads (+ async task executor)
+// - panic on any hart should panic the entire OS
 
 // immediate TODOs:
 // - alt: large/huge pages for easier kernel ID mapping and mapping of kernel in process's address space

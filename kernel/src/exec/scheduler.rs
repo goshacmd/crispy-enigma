@@ -16,6 +16,7 @@ use super::worker::worker;
 
 // WIP
 // TODO: kill processes on exceptions (& log?)
+// TODO: smarter worker scheduling
 
 #[derive(Copy, Clone, Debug)]
 pub enum ProcessCreationError {
@@ -27,7 +28,6 @@ pub enum ProcessCreationError {
 // TODO: limit max number of processes
 const INITIAL_QUEUE_CAPACITY: usize = 16;
 pub struct RoundRobinScheduler {
-    // TODO: spinlock
     // TODO: RwLock might be an even better fit?
     // TODO: something lighter/more specialized than Arc?
     process_map: Spinlock<BTreeMap<ProcessId, Arc<Spinlock<Process>>>>,
@@ -73,6 +73,7 @@ impl RoundRobinScheduler {
             trap::interrupts_on();
             // every other timeslice, run the worker
             // TODO: better scheduling of worker threads
+            // TODO: only one worker per system instead of per hart, might be enough?
             scheduler_thread::run_worker_thread_for_timeslice(&mut worker_thread as *mut _);
 
             trap::interrupts_on();
