@@ -136,6 +136,7 @@ pub fn worker() -> ! {
 
     let mut executor = Executor::new();
     executor.spawn(Task::new(task1(hartid)));
+    executor.spawn(Task::new(task2()));
     executor.run();
 
     // never return
@@ -147,4 +148,11 @@ async fn task1(hartid: u8) {
         println!("i {} (hart {})", i, hartid);
         sleep(1).await;
     }
+}
+
+async fn task2() {
+    // println!("test read");
+    // FIXME: does not work, appears to get stuck on the line creating `pending_req`
+    // let block_result_token = { crate::kernel::get_virtio_blk().lock().request_read_block(1) };
+    // TODO: await result
 }

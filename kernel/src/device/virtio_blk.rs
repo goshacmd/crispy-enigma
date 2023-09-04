@@ -266,8 +266,6 @@ impl VirtIOBlkQueue {
 
         let (id1, id2, id3) = self.alloc_3_desc_idx().ok_or(())?;
 
-        // TODO: since Box::leak is used, this memory needs to be freed when popping
-
         let mut pending_req = Box::new(PendingReq {
             req,
             buf: buf_box,
