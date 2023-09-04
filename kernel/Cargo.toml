@@ -29,3 +29,13 @@ default-features = false
 version = "1.0"
 default-features = false
 features = ["atomic", "alloc"]
+
+[dependencies.crossbeam]
+version = "0.8"
+default-features = false
+features = ["alloc"]
+
+[dependencies.futures-util]
+version = "0.3"
+default-features = false
+features = ["alloc"]

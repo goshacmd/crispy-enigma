@@ -1,6 +1,7 @@
 use core::future::Future;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Poll};
+use futures_util::task::AtomicWaker;
 
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,7 +23,14 @@ static TICKS: AtomicUsize = AtomicUsize::new(0);
 
 pub fn record_tick_in_interrupt() {
     TICKS.fetch_add(1, Ordering::SeqCst);
+
+    // TODO: smarter implementation that takes wait time into account?
+    if let Some(waker) = TICK_WAKER.take() {
+        waker.wake();
+    }
 }
+
+static TICK_WAKER: AtomicWaker = AtomicWaker::new();
 
 struct SleepFuture {
     secs: usize,
@@ -37,6 +45,7 @@ impl Future for SleepFuture {
         if seconds >= self.secs {
             Poll::Ready(())
         } else {
+            TICK_WAKER.register(cx.waker());
             Poll::Pending
         }
     }
