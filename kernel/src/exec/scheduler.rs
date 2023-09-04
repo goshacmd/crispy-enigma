@@ -74,7 +74,9 @@ impl RoundRobinScheduler {
             // every other timeslice, run the worker
             // TODO: better scheduling of worker threads
             // TODO: only one worker per system instead of per hart, might be enough?
-            scheduler_thread::run_worker_thread_for_timeslice(&mut worker_thread as *mut _);
+            if hartid == 0 {
+                scheduler_thread::run_worker_thread_for_timeslice(&mut worker_thread as *mut _);
+            }
 
             trap::interrupts_on();
 
