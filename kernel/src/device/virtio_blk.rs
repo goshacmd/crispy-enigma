@@ -6,10 +6,11 @@
 //! https://github.com/rcore-os/virtio-drivers/blob/master/src/transport/mmio.rs
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use core::mem::size_of;
 use core::ops::{Index, IndexMut};
 use core::ptr::NonNull;
-use core::sync::atomic::{fence, Ordering};
+use core::sync::atomic::{fence, AtomicU64, Ordering};
 
 use crate::bitset::BitSet;
 use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
@@ -94,11 +95,6 @@ impl VirtIOBlk {
         self.capacity_kb
     }
 
-    pub fn read_block_sync(&mut self, sector_id: u64) -> Box<[u8; SECTOR_SIZE]> {
-        // TODO: if this is done, then VirtIOBlk instance will be locked, which means interrupt handler won't be able to work
-        todo!();
-    }
-
     pub fn request_read_block(&mut self, sector_id: u64) -> ReadResultToken {
         let buf = Box::new([0; SECTOR_SIZE]); // TODO: variable size?
 
@@ -118,25 +114,52 @@ impl VirtIOBlk {
         ReadResultToken(result_token)
     }
 
+    pub fn take_read_response(
+        &mut self,
+        token: ReadResultToken,
+    ) -> Result<Box<[u8; SECTOR_SIZE]>, ReadResponseErr> {
+        match self.queue.take_response(token.0) {
+            Ok(finished_req) => match finished_req.resp.status {
+                BlkResponseStatus::Ok => Ok(finished_req.buf),
+                _ => Err(ReadResponseErr::IOErr),
+            },
+            Err(token) => Err(ReadResponseErr::NotReady(ReadResultToken(token))),
+        }
+    }
+
     pub fn handle_interrupt(&mut self) {
         fence(Ordering::SeqCst);
 
         self.transport.ack_interrupt();
 
-        while let Some((req, buf, resp)) = self.queue.pop() {
-            // TODO: save buf to redeem later?
-            println!("{:?} - {:02x}", resp.status, buf[0]);
-        }
+        while let Some(_) = self.queue.pop() {}
     }
+}
+
+pub enum ReadResponseErr {
+    NotReady(ReadResultToken),
+    IOErr,
 }
 
 #[repr(transparent)]
 pub struct ReadResultToken(QueueResultToken);
 
 #[repr(transparent)]
-struct QueueResultToken(u16);
+struct QueueResultToken(QueueRequestId);
+
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct QueueRequestId(u64);
 
 struct PendingReq {
+    req_id: QueueRequestId,
+    req: BlkRequest,
+    buf: Box<[u8; SECTOR_SIZE]>,
+    resp: BlkResponse,
+}
+
+struct FinishedReq {
+    req_id: QueueRequestId,
     req: BlkRequest,
     buf: Box<[u8; SECTOR_SIZE]>,
     resp: BlkResponse,
@@ -154,6 +177,11 @@ struct VirtIOBlkQueue {
     // keeps track of whether a given ID is free
     free_count: usize,
     free: [bool; QUEUE_SIZE],
+
+    next_request_id: AtomicU64,
+    // device responses get moved from `desc` & `pending_reqs` to this store on interrupt, from
+    // which they can be claimed by the requester
+    response_store: BTreeMap<QueueRequestId, FinishedReq>,
 }
 impl VirtIOBlkQueue {
     fn new(transport: &mut VirtIOBlkMMIOTransport) -> Result<Self, QueueInitError> {
@@ -214,6 +242,8 @@ impl VirtIOBlkQueue {
             pending_reqs: core::array::from_fn(|_| None),
             free_count: QUEUE_SIZE,
             free: [true; QUEUE_SIZE],
+            next_request_id: AtomicU64::new(0),
+            response_store: BTreeMap::new(),
         })
     }
 
@@ -266,7 +296,9 @@ impl VirtIOBlkQueue {
 
         let (id1, id2, id3) = self.alloc_3_desc_idx().ok_or(())?;
 
+        let req_id = QueueRequestId(self.next_request_id.fetch_add(1, Ordering::SeqCst));
         let mut pending_req = Box::new(PendingReq {
+            req_id,
             req,
             buf: buf_box,
             resp: BlkResponse {
@@ -321,10 +353,18 @@ impl VirtIOBlkQueue {
 
         transport.notify();
 
-        Ok(QueueResultToken(id1.0))
+        Ok(QueueResultToken(req_id))
     }
 
-    fn pop(&mut self) -> Option<(BlkRequest, Box<[u8; SECTOR_SIZE]>, BlkResponse)> {
+    fn take_response(&mut self, token: QueueResultToken) -> Result<FinishedReq, QueueResultToken> {
+        let req_id = token.0;
+        match self.response_store.remove(&req_id) {
+            Some(finished_req) => Ok(finished_req),
+            None => Err(token),
+        }
+    }
+
+    fn pop(&mut self) -> Option<QueueRequestId> {
         let used = unsafe { self.used.as_mut() };
         let desc = unsafe { self.desc.as_mut() };
         if self.seen_used_idx != used.idx.0 as u32 {
@@ -338,9 +378,19 @@ impl VirtIOBlkQueue {
 
             let pending_req = self.pending_reqs[used_elem.id.0 as usize].take().unwrap();
 
+            let req_id = pending_req.req_id;
             let req = pending_req.req;
             let buf = pending_req.buf;
             let resp = pending_req.resp;
+
+            let finished_req = FinishedReq {
+                req_id,
+                req,
+                buf,
+                resp,
+            };
+
+            self.response_store.insert(req_id, finished_req);
 
             self.free_desc_idx(req_descr_idx);
             self.free_desc_idx(buf_descr_idx);
@@ -348,7 +398,7 @@ impl VirtIOBlkQueue {
 
             self.seen_used_idx = (self.seen_used_idx + 1) % QUEUE_SIZE as u32;
 
-            Some((req, buf, resp))
+            Some(req_id)
         } else {
             None
         }

@@ -151,8 +151,9 @@ async fn task1(hartid: u8) {
 }
 
 async fn task2() {
-    // println!("test read");
+    println!("test read");
     // FIXME: does not work, appears to get stuck on the line creating `pending_req`
-    // let block_result_token = { crate::kernel::get_virtio_blk().lock().request_read_block(1) };
+    let block_result_token = { crate::kernel::get_virtio_blk().lock().request_read_block(1) };
     // TODO: await result
 }
+// TODO: async fn to read block
