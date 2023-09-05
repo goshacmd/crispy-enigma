@@ -125,7 +125,7 @@ impl Executor {
     }
 }
 
-pub fn worker() -> ! {
+pub fn worker_thread() -> ! {
     let hartid = get_hartid();
     if hartid != 0 {
         loop {}

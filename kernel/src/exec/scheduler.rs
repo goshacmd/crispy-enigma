@@ -12,7 +12,7 @@ use super::process::{
     Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
 };
 use super::scheduler_thread;
-use super::worker::worker;
+use super::worker::worker_thread;
 
 // WIP
 // TODO: kill processes on exceptions (& log?)
@@ -70,14 +70,15 @@ impl RoundRobinScheduler {
     pub fn scheduler(&self) -> ! {
         let hartid = get_hartid();
 
-        let mut worker_thread = KernelThread::new(worker, vm::worker_thread_stack_start(hartid));
+        let mut worker_thread =
+            KernelThread::new(worker_thread, vm::worker_thread_stack_start(hartid));
 
         loop {
-            trap::interrupts_on();
             // every other timeslice, run the worker
             // TODO: better scheduling of worker threads
             // TODO: only one worker per system instead of per hart, might be enough?
             if hartid == 0 {
+                trap::interrupts_on();
                 scheduler_thread::run_worker_thread_for_timeslice(&mut worker_thread as *mut _);
             }
 
