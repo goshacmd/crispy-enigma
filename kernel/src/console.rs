@@ -10,7 +10,7 @@ use crate::spinlock::Spinlock;
 
 pub fn init(uart: &'static Uart) {
     let console = Console::new(uart);
-    let console_lock = Spinlock::new(console);
+    let console_lock = Spinlock::new(console, "console");
     CONSOLE_SINGLETON.init(console_lock);
 }
 static CONSOLE_SINGLETON: Global<Spinlock<Console>> =

@@ -18,7 +18,7 @@ pub fn get_virtio_blk() -> &'static Spinlock<VirtIOBlk> {
 }
 
 static RESULT_STORE: Spinlock<BTreeMap<RequestId, Result<SectorData, ()>>> =
-    Spinlock::new(BTreeMap::new());
+    Spinlock::new(BTreeMap::new(), "disk result store");
 
 pub fn handle_virtio0_interrupt() {
     get_virtio_blk().lock().handle_interrupt(|finished_req| {
@@ -36,7 +36,7 @@ pub fn handle_virtio0_interrupt() {
 }
 
 pub fn init_disk(virtio_blk: VirtIOBlk) {
-    VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk));
+    VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk, "virtio blk device"));
 }
 
 // TODO: result_queue

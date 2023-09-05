@@ -6,7 +6,7 @@ pub struct LockedHeapAllocator<A> {
 impl<A> LockedHeapAllocator<A> {
     pub const fn empty(inner_allocator: A) -> Self {
         LockedHeapAllocator {
-            inner: Spinlock::new(inner_allocator),
+            inner: Spinlock::new(inner_allocator, "heap allocator"),
         }
     }
 

@@ -12,10 +12,10 @@ pub struct Spinlock<T> {
     raw_lock: RawSpinlock,
 }
 impl<T> Spinlock<T> {
-    pub const fn new(initial: T) -> Self {
+    pub const fn new(initial: T, name: &'static str) -> Self {
         Spinlock {
             inner_data: UnsafeCell::new(initial),
-            raw_lock: RawSpinlock::new(),
+            raw_lock: RawSpinlock::new(name),
         }
     }
 
@@ -76,13 +76,15 @@ impl<T: core::fmt::Display> core::fmt::Display for SpinlockGuard<'_, T> {
 
 // TODO: make private
 struct RawSpinlock {
+    name: &'static str,
     locked: AtomicBool,
     holding_hartid: Cell<Option<u8>>,
 }
 
 impl RawSpinlock {
-    const fn new() -> Self {
+    const fn new(name: &'static str) -> Self {
         RawSpinlock {
+            name,
             locked: AtomicBool::new(false),
             holding_hartid: Cell::new(None),
         }
@@ -116,7 +118,11 @@ impl RawSpinlock {
         trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
 
         if self.is_holding() {
-            panic!("acquire: already holding (hart {})", get_hartid());
+            panic!(
+                "acquire: already holding '{}', (hart {})",
+                self.name,
+                get_hartid()
+            );
         }
 
         while self

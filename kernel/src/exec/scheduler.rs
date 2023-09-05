@@ -39,8 +39,11 @@ pub struct RoundRobinScheduler {
 impl RoundRobinScheduler {
     pub fn new() -> RoundRobinScheduler {
         RoundRobinScheduler {
-            process_map: Spinlock::new(BTreeMap::new()),
-            queue: Spinlock::new(VecDeque::with_capacity(INITIAL_QUEUE_CAPACITY)),
+            process_map: Spinlock::new(BTreeMap::new(), "process map"),
+            queue: Spinlock::new(
+                VecDeque::with_capacity(INITIAL_QUEUE_CAPACITY),
+                "process queue",
+            ),
         }
     }
 
@@ -48,7 +51,7 @@ impl RoundRobinScheduler {
         let pid = process.pid;
         self.process_map
             .lock()
-            .insert(pid, Arc::new(Spinlock::new(process)));
+            .insert(pid, Arc::new(Spinlock::new(process, "process lock")));
         self.queue_process(pid);
         Ok(())
     }

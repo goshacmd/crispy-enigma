@@ -150,6 +150,7 @@ async fn task1(hartid: u8) {
     }
 }
 
+// FIXME: running this task makes other (non 0) harts to panic at process queue lock for some reason
 async fn task2() {
     println!("test read");
     let result = crate::disk::read_block(1).await;

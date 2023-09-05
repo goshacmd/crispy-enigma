@@ -29,7 +29,7 @@ impl PhysicalPageAllocator {
         PhysicalPageAllocator {
             base_addr: PhysicalAddress::new(0),
             end_addr: PhysicalAddress::new(0),
-            inner_allocator: Spinlock::new(LinkedListAllocator::empty()),
+            inner_allocator: Spinlock::new(LinkedListAllocator::empty(), "linked list allocator"),
         }
     }
 
