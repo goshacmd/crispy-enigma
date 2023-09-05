@@ -32,6 +32,7 @@ mod allocator;
 mod bitset;
 mod console;
 mod device;
+mod disk;
 mod exec;
 mod kernel;
 mod kernel_allocator;

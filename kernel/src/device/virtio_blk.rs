@@ -6,11 +6,10 @@
 //! https://github.com/rcore-os/virtio-drivers/blob/master/src/transport/mmio.rs
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use core::mem::size_of;
 use core::ops::{Index, IndexMut};
 use core::ptr::NonNull;
-use core::sync::atomic::{fence, AtomicU64, Ordering};
+use core::sync::atomic::{fence, Ordering};
 
 use crate::bitset::BitSet;
 use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
@@ -21,7 +20,7 @@ use super::mmio::{
 
 // TODO: sleeplock?
 
-const SECTOR_SIZE: usize = 512;
+pub const SECTOR_SIZE: usize = 512;
 
 const VIRTIO_MAGIC: u32 = 0x74_72_69_76; // "triv" ("virt" in little-endian)
 const VIRTIO_VERSION: u32 = 2;
@@ -95,44 +94,38 @@ impl VirtIOBlk {
         self.capacity_kb
     }
 
-    pub fn request_read_block(&mut self, sector_id: u64) -> ReadResultToken {
+    pub fn request_read_block(
+        &mut self,
+        request_id: QueueRequestId,
+        sector_id: u64,
+    ) -> Result<(), ()> {
         let buf = Box::new([0; SECTOR_SIZE]); // TODO: variable size?
 
-        let result_token = self
-            .queue
-            .add_block_request(
-                BlkRequest {
-                    req_type: BlqRequestType::In,
-                    __reserved1: 0,
-                    sector: sector_id,
-                },
-                buf,
-                &mut self.transport,
-            )
-            .unwrap();
-
-        ReadResultToken(result_token)
-    }
-
-    pub fn take_read_response(
-        &mut self,
-        token: ReadResultToken,
-    ) -> Result<Box<[u8; SECTOR_SIZE]>, ReadResponseErr> {
-        match self.queue.take_response(token.0) {
-            Ok(finished_req) => match finished_req.resp.status {
-                BlkResponseStatus::Ok => Ok(finished_req.buf),
-                _ => Err(ReadResponseErr::IOErr),
+        let result_token = self.queue.add_block_request(
+            request_id,
+            BlkRequest {
+                req_type: BlqRequestType::In,
+                __reserved1: 0,
+                sector: sector_id,
             },
-            Err(token) => Err(ReadResponseErr::NotReady(ReadResultToken(token))),
-        }
+            buf,
+            &mut self.transport,
+        )?;
+
+        Ok(())
     }
 
-    pub fn handle_interrupt(&mut self) {
+    pub fn handle_interrupt<F>(&mut self, f: F)
+    where
+        F: Fn(FinishedReq) -> (),
+    {
         fence(Ordering::SeqCst);
 
         self.transport.ack_interrupt();
 
-        while let Some(_) = self.queue.pop() {}
+        while let Some(finished_req) = self.queue.pop() {
+            f(finished_req);
+        }
     }
 }
 
@@ -149,7 +142,7 @@ struct QueueResultToken(QueueRequestId);
 
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct QueueRequestId(u64);
+pub struct QueueRequestId(pub u64);
 
 struct PendingReq {
     req_id: QueueRequestId,
@@ -158,11 +151,11 @@ struct PendingReq {
     resp: BlkResponse,
 }
 
-struct FinishedReq {
-    req_id: QueueRequestId,
+pub struct FinishedReq {
+    pub req_id: QueueRequestId,
     req: BlkRequest,
-    buf: Box<[u8; SECTOR_SIZE]>,
-    resp: BlkResponse,
+    pub buf: Box<[u8; SECTOR_SIZE]>,
+    pub resp: BlkResponse,
 }
 
 struct VirtIOBlkQueue {
@@ -177,11 +170,6 @@ struct VirtIOBlkQueue {
     // keeps track of whether a given ID is free
     free_count: usize,
     free: [bool; QUEUE_SIZE],
-
-    next_request_id: AtomicU64,
-    // device responses get moved from `desc` & `pending_reqs` to this store on interrupt, from
-    // which they can be claimed by the requester
-    response_store: BTreeMap<QueueRequestId, FinishedReq>,
 }
 impl VirtIOBlkQueue {
     fn new(transport: &mut VirtIOBlkMMIOTransport) -> Result<Self, QueueInitError> {
@@ -242,8 +230,6 @@ impl VirtIOBlkQueue {
             pending_reqs: core::array::from_fn(|_| None),
             free_count: QUEUE_SIZE,
             free: [true; QUEUE_SIZE],
-            next_request_id: AtomicU64::new(0),
-            response_store: BTreeMap::new(),
         })
     }
 
@@ -287,6 +273,7 @@ impl VirtIOBlkQueue {
 
     fn add_block_request(
         &mut self,
+        req_id: QueueRequestId,
         req: BlkRequest,
         buf_box: Box<[u8; SECTOR_SIZE]>,
         transport: &mut VirtIOBlkMMIOTransport,
@@ -296,7 +283,6 @@ impl VirtIOBlkQueue {
 
         let (id1, id2, id3) = self.alloc_3_desc_idx().ok_or(())?;
 
-        let req_id = QueueRequestId(self.next_request_id.fetch_add(1, Ordering::SeqCst));
         let mut pending_req = Box::new(PendingReq {
             req_id,
             req,
@@ -356,15 +342,7 @@ impl VirtIOBlkQueue {
         Ok(QueueResultToken(req_id))
     }
 
-    fn take_response(&mut self, token: QueueResultToken) -> Result<FinishedReq, QueueResultToken> {
-        let req_id = token.0;
-        match self.response_store.remove(&req_id) {
-            Some(finished_req) => Ok(finished_req),
-            None => Err(token),
-        }
-    }
-
-    fn pop(&mut self) -> Option<QueueRequestId> {
+    fn pop(&mut self) -> Option<FinishedReq> {
         let used = unsafe { self.used.as_mut() };
         let desc = unsafe { self.desc.as_mut() };
         if self.seen_used_idx != used.idx.0 as u32 {
@@ -390,15 +368,13 @@ impl VirtIOBlkQueue {
                 resp,
             };
 
-            self.response_store.insert(req_id, finished_req);
-
             self.free_desc_idx(req_descr_idx);
             self.free_desc_idx(buf_descr_idx);
             self.free_desc_idx(resp_descr_idx);
 
             self.seen_used_idx = (self.seen_used_idx + 1) % QUEUE_SIZE as u32;
 
-            Some(req_id)
+            Some(finished_req)
         } else {
             None
         }
@@ -743,8 +719,8 @@ struct BlkRequest {
 // TODO: data buf type?
 
 #[repr(C)]
-struct BlkResponse {
-    status: BlkResponseStatus,
+pub struct BlkResponse {
+    pub status: BlkResponseStatus,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -761,7 +737,7 @@ enum BlqRequestType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
-enum BlkResponseStatus {
+pub enum BlkResponseStatus {
     Ok = 0,
     IOErr = 1,
     Unsupp = 2,

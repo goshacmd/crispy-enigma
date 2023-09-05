@@ -1,0 +1,135 @@
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use core::future::Future;
+use core::sync::atomic::{AtomicU64, Ordering};
+use core::task::Poll;
+use futures_util::task::AtomicWaker;
+
+use crate::device::virtio_blk::{BlkResponseStatus, QueueRequestId, VirtIOBlk, SECTOR_SIZE};
+use crate::share::Global;
+use crate::spinlock::Spinlock;
+
+static VIRTIO_BLK_SINGLETON: Global<Spinlock<VirtIOBlk>> = Global::new(
+    "virtio blk already initialized",
+    "virtio blk not initialized",
+);
+pub fn get_virtio_blk() -> &'static Spinlock<VirtIOBlk> {
+    VIRTIO_BLK_SINGLETON.get()
+}
+
+static RESULT_STORE: Spinlock<BTreeMap<RequestId, Result<SectorData, ()>>> =
+    Spinlock::new(BTreeMap::new());
+
+pub fn handle_virtio0_interrupt() {
+    get_virtio_blk().lock().handle_interrupt(|finished_req| {
+        let mut result_store = RESULT_STORE.lock();
+        let id = RequestId(finished_req.req_id.0);
+        match finished_req.resp.status {
+            BlkResponseStatus::Ok => result_store.insert(id, Ok(finished_req.buf)),
+            _ => result_store.insert(id, Err(())),
+        };
+    });
+
+    if let Some(waker) = READ_WAKER.take() {
+        waker.wake();
+    }
+}
+
+pub fn init_disk(virtio_blk: VirtIOBlk) {
+    VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk));
+}
+
+// TODO: result_queue
+// TODO: worker to store queue results into a result store
+// TODO: `async fn read_block()` to initiate request, wait for result, and take result from result store
+
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct RequestId(u64);
+
+fn get_next_request_id() -> RequestId {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    RequestId(NEXT_ID.fetch_add(1, Ordering::SeqCst))
+}
+
+#[repr(transparent)]
+pub struct ReadResultToken(RequestId);
+
+pub enum ReadResponseErr {
+    NotReady(ReadResultToken),
+    IOErr,
+}
+
+pub type SectorData = Box<[u8; SECTOR_SIZE]>;
+
+// TODO: lock-free request initiation by using atomic request ID generation here instead of the driver + queueing actual driver request instead of performing immediately
+pub fn request_read_block(sector_id: u64) -> Result<ReadResultToken, ()> {
+    let id = get_next_request_id();
+
+    get_virtio_blk()
+        .lock()
+        .request_read_block(QueueRequestId(id.0), sector_id)?;
+
+    Ok(ReadResultToken(id))
+}
+
+pub fn take_read_response(token: ReadResultToken) -> Result<SectorData, ReadResponseErr> {
+    let id = token.0;
+    match RESULT_STORE.lock().remove(&id) {
+        Some(data_result) => match data_result {
+            Ok(data) => Ok(data),
+            Err(_) => Err(ReadResponseErr::IOErr),
+        },
+        None => Err(ReadResponseErr::NotReady(token)),
+    }
+}
+
+pub fn read_block(sector_id: u64) -> impl Future<Output = Result<SectorData, ReadResponseErr>> {
+    ReadBlockFuture {
+        sector_id,
+        request_token: None,
+    }
+}
+
+// TODO: support multiple wakers (one per request)
+static READ_WAKER: AtomicWaker = AtomicWaker::new();
+
+struct ReadBlockFuture {
+    sector_id: u64,
+    request_token: Option<ReadResultToken>,
+}
+impl Future for ReadBlockFuture {
+    type Output = Result<SectorData, ReadResponseErr>;
+
+    fn poll(
+        mut self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> Poll<Self::Output> {
+        if self.request_token.is_none() {
+            let req = request_read_block(self.sector_id);
+            match req {
+                Ok(token) => self.request_token = Some(token),
+                Err(_) => return Poll::Ready(Err(ReadResponseErr::IOErr)),
+            }
+        }
+
+        let mut request_token = self.request_token.take().unwrap();
+
+        match take_read_response(request_token) {
+            Ok(data) => return Poll::Ready(Ok(data)),
+            Err(ReadResponseErr::IOErr) => return Poll::Ready(Err(ReadResponseErr::IOErr)),
+            Err(ReadResponseErr::NotReady(token)) => request_token = token,
+        };
+
+        READ_WAKER.register(cx.waker());
+
+        match take_read_response(request_token) {
+            Ok(data) => Poll::Ready(Ok(data)),
+            Err(ReadResponseErr::IOErr) => Poll::Ready(Err(ReadResponseErr::IOErr)),
+            Err(ReadResponseErr::NotReady(token)) => {
+                self.request_token = Some(token);
+                Poll::Pending
+            }
+        }
+    }
+}

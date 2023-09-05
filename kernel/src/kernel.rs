@@ -5,6 +5,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console;
 use crate::device::{plic, uart::Uart, virtio_blk::VirtIOBlk};
+use crate::disk;
 use crate::exec;
 use crate::kernel_allocator;
 use crate::memory;
@@ -47,20 +48,12 @@ pub fn get_uart() -> &'static Uart {
     UART_SINGLETON.get()
 }
 
-static VIRTIO_BLK_SINGLETON: Global<Spinlock<VirtIOBlk>> = Global::new(
-    "virtio blk already initialized",
-    "virtio blk not initialized",
-);
-pub fn get_virtio_blk() -> &'static Spinlock<VirtIOBlk> {
-    VIRTIO_BLK_SINGLETON.get()
-}
-
 pub fn handle_uart0_interrupt() {
     get_uart().handle_interrupt()
 }
 // FIXME: interrupt handlers should be lock free to avoid deadlock
 pub fn handle_virtio0_interrupt() {
-    get_virtio_blk().lock().handle_interrupt()
+    disk::handle_virtio0_interrupt()
 }
 
 // keeps track of whether hart 0 has finished initializing
@@ -110,11 +103,11 @@ pub extern "C" fn kmain() -> ! {
         println!("  PLIC initialized");
 
         let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
-        VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk));
         println!(
             "  block device initialized (capacity = {} kb)",
-            get_virtio_blk().lock().capacity_kb()
+            virtio_blk.capacity_kb()
         );
+        disk::init_disk(virtio_blk);
 
         exec::init();
         println!("  process scheduler initialized");

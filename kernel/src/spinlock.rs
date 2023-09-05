@@ -116,7 +116,7 @@ impl RawSpinlock {
         trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
 
         if self.is_holding() {
-            panic!("acquire: already holding");
+            panic!("acquire: already holding (hart {})", get_hartid());
         }
 
         while self

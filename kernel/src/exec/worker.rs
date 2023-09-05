@@ -152,8 +152,16 @@ async fn task1(hartid: u8) {
 
 async fn task2() {
     println!("test read");
+    let result = crate::disk::read_block(1).await;
+    match result {
+        Ok(data) => println!("read! first byte = {:#x}", data[0]),
+        Err(_) => println!("read error"),
+    }
+    println!("task 2 done");
     // FIXME: does not work, appears to get stuck on the line creating `pending_req`
-    let block_result_token = { crate::kernel::get_virtio_blk().lock().request_read_block(1) };
+    // let block_result_token =
+    //     crate::disk::request_read_block(1).expect("could not initiate disk read");
     // TODO: await result
+
+    // FIXME: lock / already-holding error occurs here
 }
-// TODO: async fn to read block
