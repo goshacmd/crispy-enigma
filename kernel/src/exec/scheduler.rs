@@ -78,9 +78,6 @@ impl RoundRobinScheduler {
         loop {
             // every other timeslice, run the worker
             // TODO: better scheduling of worker threads
-            // TODO: only one worker per system instead of per hart, might be enough?
-            // FIXME: for some reason, running the worker on any hart other than #2 results in queue spinlock-already-holding panic on hart 2
-            //        somehow, the `RESULT_STORE.lock().remove` in `disk` seems to be the problem, and it happens if the worker thread is not run at all
             if hartid == 0 {
                 trap::interrupts_on();
                 let mut worker_thread = self.worker_thread.lock();

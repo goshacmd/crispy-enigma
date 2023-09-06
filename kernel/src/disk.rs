@@ -3,9 +3,12 @@ use alloc::collections::BTreeMap;
 use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::Poll;
+use crossbeam::queue::ArrayQueue;
 use futures_util::task::AtomicWaker;
 
-use crate::device::virtio_blk::{BlkResponseStatus, QueueRequestId, VirtIOBlk, SECTOR_SIZE};
+use crate::device::virtio_blk::{
+    BlkResponseStatus, FinishedReq, QueueRequestId, VirtIOBlk, SECTOR_SIZE,
+};
 use crate::share::Global;
 use crate::spinlock::Spinlock;
 
@@ -21,14 +24,22 @@ static RESULT_STORE: Spinlock<BTreeMap<RequestId, Result<SectorData, ()>>> =
     Spinlock::new(BTreeMap::new(), "disk result store");
 
 pub fn handle_virtio0_interrupt() {
+    let response_queue: ArrayQueue<FinishedReq> = ArrayQueue::new(10);
     get_virtio_blk().lock().handle_interrupt(|finished_req| {
-        let mut result_store = RESULT_STORE.lock();
+        response_queue
+            .push(finished_req)
+            .map_err(|_| ())
+            .expect("could not push virtio result");
+    });
+
+    let mut result_store = RESULT_STORE.lock();
+    while let Some(finished_req) = response_queue.pop() {
         let id = RequestId(finished_req.req_id.0);
         match finished_req.resp.status {
             BlkResponseStatus::Ok => result_store.insert(id, Ok(finished_req.buf)),
             _ => result_store.insert(id, Err(())),
         };
-    });
+    }
 
     if let Some(waker) = READ_WAKER.take() {
         waker.wake();

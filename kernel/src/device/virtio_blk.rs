@@ -115,9 +115,9 @@ impl VirtIOBlk {
         Ok(())
     }
 
-    pub fn handle_interrupt<F>(&mut self, f: F)
+    pub fn handle_interrupt<F>(&mut self, mut f: F)
     where
-        F: Fn(FinishedReq) -> (),
+        F: FnMut(FinishedReq) -> (),
     {
         fence(Ordering::SeqCst);
 
