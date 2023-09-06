@@ -127,15 +127,15 @@ impl Executor {
 
 pub fn worker_thread() -> ! {
     let hartid = get_hartid();
-    if hartid != 0 {
-        loop {}
-        // FIXME: can get rid of this when executor is a singleton
-    }
+    // if hartid != 0 {
+    //     loop {}
+    //     // FIXME: can get rid of this when executor is a singleton
+    // }
 
     println!("worker on hart {}", hartid); // FIXME
 
     let mut executor = Executor::new();
-    executor.spawn(Task::new(task1(hartid)));
+    executor.spawn(Task::new(task1()));
     executor.spawn(Task::new(task2()));
     executor.run();
 
@@ -143,10 +143,10 @@ pub fn worker_thread() -> ! {
     loop {}
 }
 
-async fn task1(hartid: u8) {
+async fn task1() {
     for i in 0..100 {
-        println!("i {} (hart {})", i, hartid);
-        sleep(1).await;
+        println!("i {} * 10 sec", i);
+        sleep(10).await;
     }
 }
 
