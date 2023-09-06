@@ -98,7 +98,11 @@ impl RawSpinlock {
         trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
 
         if self.is_holding() {
-            panic!("acquire: already holding");
+            panic!(
+                "acquire: already holding '{}', (hart {})",
+                self.name,
+                get_hartid()
+            );
         }
 
         if self
@@ -131,7 +135,7 @@ impl RawSpinlock {
             != Ok(false)
         {}
 
-        self.holding_hartid.set(Some(get_hartid()))
+        self.holding_hartid.set(Some(get_hartid()));
     }
 
     pub fn release(&self) {

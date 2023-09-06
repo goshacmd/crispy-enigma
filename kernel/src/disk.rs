@@ -63,7 +63,7 @@ pub enum ReadResponseErr {
 pub type SectorData = Box<[u8; SECTOR_SIZE]>;
 
 // TODO: lock-free request initiation by using atomic request ID generation here instead of the driver + queueing actual driver request instead of performing immediately
-pub fn request_read_block(sector_id: u64) -> Result<ReadResultToken, ()> {
+fn request_read_block(sector_id: u64) -> Result<ReadResultToken, ()> {
     let id = get_next_request_id();
 
     get_virtio_blk()
@@ -73,7 +73,7 @@ pub fn request_read_block(sector_id: u64) -> Result<ReadResultToken, ()> {
     Ok(ReadResultToken(id))
 }
 
-pub fn take_read_response(token: ReadResultToken) -> Result<SectorData, ReadResponseErr> {
+fn take_read_response(token: ReadResultToken) -> Result<SectorData, ReadResponseErr> {
     let id = token.0;
     match RESULT_STORE.lock().remove(&id) {
         Some(data_result) => match data_result {

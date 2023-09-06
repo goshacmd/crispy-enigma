@@ -43,6 +43,7 @@ impl KernelThread {
         }
     }
 }
+unsafe impl Sync for KernelThread {}
 
 pub struct ProcessTrampolineKernelThread {
     yield_context: KernelThreadYieldContext,

@@ -28,6 +28,7 @@ pub enum ProcessCreationError {
 // TODO: limit max number of processes
 const INITIAL_QUEUE_CAPACITY: usize = 16;
 pub struct RoundRobinScheduler {
+    worker_thread: Spinlock<KernelThread>,
     // TODO: RwLock might be an even better fit?
     // TODO: something lighter/more specialized than Arc?
     process_map: Spinlock<BTreeMap<ProcessId, Arc<Spinlock<Process>>>>,
@@ -39,6 +40,10 @@ pub struct RoundRobinScheduler {
 impl RoundRobinScheduler {
     pub fn new() -> RoundRobinScheduler {
         RoundRobinScheduler {
+            worker_thread: Spinlock::new(
+                KernelThread::new(worker_thread, vm::worker_thread_stack_start()),
+                "worker thread lock",
+            ),
             process_map: Spinlock::new(BTreeMap::new(), "process map"),
             queue: Spinlock::new(
                 VecDeque::with_capacity(INITIAL_QUEUE_CAPACITY),
@@ -70,16 +75,14 @@ impl RoundRobinScheduler {
     pub fn scheduler(&self) -> ! {
         let hartid = get_hartid();
 
-        let mut worker_thread =
-            KernelThread::new(worker_thread, vm::worker_thread_stack_start(hartid));
-
         loop {
             // every other timeslice, run the worker
             // TODO: better scheduling of worker threads
             // TODO: only one worker per system instead of per hart, might be enough?
             if hartid == 0 {
                 trap::interrupts_on();
-                scheduler_thread::run_worker_thread_for_timeslice(&mut worker_thread as *mut _);
+                let mut worker_thread = self.worker_thread.lock();
+                scheduler_thread::run_worker_thread_for_timeslice(&mut *worker_thread as *mut _);
             }
 
             trap::interrupts_on();

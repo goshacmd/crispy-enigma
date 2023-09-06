@@ -71,8 +71,8 @@ pub fn activate_process_page_table(proc: &Process) {
     s_csr::set_satp(satp);
 }
 
-pub fn worker_thread_stack_start(hartid: u8) -> VirtualAddress {
-    get_kernel_address_space().worker_stacks[hartid as usize].end_virt_addr()
+pub fn worker_thread_stack_start() -> VirtualAddress {
+    get_kernel_address_space().worker_thread_stack_start_addr()
 }
 
 struct Asid(u16);
@@ -117,7 +117,7 @@ const WORKER_STACK_PAGES: usize = 2;
 
 pub struct KernelAddressSpace {
     address_space: AddressSpace,
-    worker_stacks: [MemorySegment; HARTS],
+    worker_stack: MemorySegment,
 }
 impl KernelAddressSpace {
     fn init() -> Self {
@@ -185,15 +185,15 @@ impl KernelAddressSpace {
         // TODO: other mappings? (other devices, kernel stack for each process, etc)
 
         // create stack pages for each hart's worker threads
-        let mut worker_stacks: [MemorySegment; HARTS] = core::array::from_fn(|_| MemorySegment {
+        let mut worker_stack = MemorySegment {
             start_vpn: VPN::from_value(0),
             pages: 0,
-        });
-        for (idx, stack_segment) in worker_stacks.iter_mut().enumerate() {
+        };
+        {
             let phys_block = phys::alloc_block(WORKER_STACK_PAGES)
                 .expect("vm: could not allocate worker stack pages");
             let base_vpn = WORKER_THREAD_STACK_VIRT_ADDR.vpn();
-            let vpn = base_vpn.offset_by(idx * (WORKER_STACK_PAGES + WORKER_STACK_GUARD_PAGES));
+            let vpn = base_vpn.offset_by((WORKER_STACK_PAGES + WORKER_STACK_GUARD_PAGES));
             address_space
                 .map_many_pages(
                     vpn,
@@ -203,13 +203,13 @@ impl KernelAddressSpace {
                     AccessControl::SupervisorOnly,
                 )
                 .expect("vm: could not map worker stack pages");
-            stack_segment.pages = WORKER_STACK_PAGES;
-            stack_segment.start_vpn = vpn;
+            worker_stack.pages = WORKER_STACK_PAGES;
+            worker_stack.start_vpn = vpn;
         }
 
         KernelAddressSpace {
             address_space,
-            worker_stacks,
+            worker_stack,
         }
     }
 
@@ -218,8 +218,8 @@ impl KernelAddressSpace {
         self.address_space.root_ppn()
     }
 
-    fn worker_thread_stack_start_addr(&self, hartid: usize) -> VirtualAddress {
-        self.worker_stacks[hartid].end_virt_addr()
+    fn worker_thread_stack_start_addr(&self) -> VirtualAddress {
+        self.worker_stack.end_virt_addr()
     }
 }
 unsafe impl Sync for KernelAddressSpace {}
