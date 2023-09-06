@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Poll, Waker};
 use crossbeam::queue::ArrayQueue;
 
+use crate::disk::disk_response_task;
 use crate::kernel::get_hartid;
 use crate::time::sleep;
 
@@ -126,15 +127,10 @@ impl Executor {
 }
 
 pub fn worker_thread() -> ! {
-    let hartid = get_hartid();
-    // if hartid != 0 {
-    //     loop {}
-    //     // FIXME: can get rid of this when executor is a singleton
-    // }
-
-    println!("worker on hart {}", hartid); // FIXME
+    println!("worker on hart {}", get_hartid()); // FIXME
 
     let mut executor = Executor::new();
+    executor.spawn(Task::new(disk_response_task()));
     executor.spawn(Task::new(task1()));
     executor.spawn(Task::new(task2()));
     executor.run();

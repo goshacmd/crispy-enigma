@@ -49,6 +49,7 @@ pub fn get_uart() -> &'static Uart {
     UART_SINGLETON.get()
 }
 
+// TODO: handle similarly to disk interrupts (queue, stream, async task, all that)
 pub fn handle_uart0_interrupt() {
     get_uart().handle_interrupt()
 }

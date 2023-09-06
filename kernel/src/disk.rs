@@ -5,6 +5,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::Poll;
 use crossbeam::queue::ArrayQueue;
 use futures_util::task::AtomicWaker;
+use futures_util::{Stream, StreamExt};
 
 use crate::device::virtio_blk::{
     BlkResponseStatus, FinishedReq, QueueRequestId, VirtIOBlk, SECTOR_SIZE,
@@ -26,7 +27,8 @@ static RESULT_STORE: Spinlock<BTreeMap<RequestId, Result<SectorData, ()>>> =
 pub fn handle_virtio0_interrupt() {
     let response_queue: ArrayQueue<FinishedReq> = ArrayQueue::new(10);
     get_virtio_blk().lock().handle_interrupt(|finished_req| {
-        response_queue
+        DISK_RESPONSE_QUEUE
+            .get()
             .push(finished_req)
             .map_err(|_| ())
             .expect("could not push virtio result");
@@ -41,18 +43,70 @@ pub fn handle_virtio0_interrupt() {
         };
     }
 
-    if let Some(waker) = READ_WAKER.take() {
-        waker.wake();
-    }
+    DISK_RESPONSE_WAKER.wake();
 }
 
 pub fn init_disk(virtio_blk: VirtIOBlk) {
     VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk, "virtio blk device"));
 }
 
-// TODO: result_queue
-// TODO: worker to store queue results into a result store
-// TODO: `async fn read_block()` to initiate request, wait for result, and take result from result store
+const DISK_RESPONSE_QUEUE_SIZE: usize = 100;
+static DISK_RESPONSE_QUEUE: Global<ArrayQueue<FinishedReq>> = Global::new(
+    "disk interrupt response queue already initialized",
+    "disk interrupt response queue not initialized",
+);
+static DISK_RESPONSE_WAKER: AtomicWaker = AtomicWaker::new();
+struct DiskResponseStream {
+    _private: (),
+}
+impl DiskResponseStream {
+    fn new() -> Self {
+        DISK_RESPONSE_QUEUE.init(ArrayQueue::new(DISK_RESPONSE_QUEUE_SIZE));
+        DiskResponseStream { _private: () }
+    }
+}
+impl Stream for DiskResponseStream {
+    type Item = FinishedReq;
+
+    fn poll_next(
+        self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> Poll<Option<Self::Item>> {
+        let queue = DISK_RESPONSE_QUEUE.get();
+
+        if let Some(finished_req) = queue.pop() {
+            return Poll::Ready(Some(finished_req));
+        }
+
+        DISK_RESPONSE_WAKER.register(cx.waker());
+        match queue.pop() {
+            Some(finished_req) => {
+                DISK_RESPONSE_WAKER.take();
+                Poll::Ready(Some(finished_req))
+            }
+            None => Poll::Pending,
+        }
+    }
+}
+
+pub async fn disk_response_task() {
+    let mut responses = DiskResponseStream::new();
+
+    while let Some(finished_req) = responses.next().await {
+        {
+            let mut result_store = RESULT_STORE.lock();
+            let id = RequestId(finished_req.req_id.0);
+            match finished_req.resp.status {
+                BlkResponseStatus::Ok => result_store.insert(id, Ok(finished_req.buf)),
+                _ => result_store.insert(id, Err(())),
+            };
+        }
+
+        if let Some(waker) = READ_WAKER.take() {
+            waker.wake();
+        }
+    }
+}
 
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
