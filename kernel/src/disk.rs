@@ -58,6 +58,10 @@ pub fn init_disk(virtio_blk: VirtIOBlk) {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct RequestId(u64);
 
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SectorId(pub u64);
+
 fn get_next_request_id() -> RequestId {
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
     RequestId(NEXT_ID.fetch_add(1, Ordering::SeqCst))
@@ -74,12 +78,12 @@ pub enum ReadResponseErr {
 pub type SectorData = Box<[u8; SECTOR_SIZE]>;
 
 // TODO: lock-free request initiation by using atomic request ID generation here instead of the driver + queueing actual driver request instead of performing immediately
-fn request_read_block(sector_id: u64) -> Result<ReadResultToken, ()> {
+fn request_read_block(sector_id: SectorId) -> Result<ReadResultToken, ()> {
     let id = get_next_request_id();
 
     get_virtio_blk()
         .lock()
-        .request_read_block(QueueRequestId(id.0), sector_id)?;
+        .request_read_block(QueueRequestId(id.0), sector_id.0)?;
 
     Ok(ReadResultToken(id))
 }
@@ -95,7 +99,9 @@ fn take_read_response(token: ReadResultToken) -> Result<SectorData, ReadResponse
     }
 }
 
-pub fn read_block(sector_id: u64) -> impl Future<Output = Result<SectorData, ReadResponseErr>> {
+pub fn read_block(
+    sector_id: SectorId,
+) -> impl Future<Output = Result<SectorData, ReadResponseErr>> {
     ReadBlockFuture {
         sector_id,
         request_token: None,
@@ -106,7 +112,7 @@ pub fn read_block(sector_id: u64) -> impl Future<Output = Result<SectorData, Rea
 static READ_WAKER: AtomicWaker = AtomicWaker::new();
 
 struct ReadBlockFuture {
-    sector_id: u64,
+    sector_id: SectorId,
     request_token: Option<ReadResultToken>,
 }
 impl Future for ReadBlockFuture {

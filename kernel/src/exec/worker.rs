@@ -152,8 +152,10 @@ async fn task1() {
 
 // FIXME: running this task makes other (non 0) harts to panic at process queue lock for some reason
 async fn task2() {
+    use crate::disk;
+
     println!("test read");
-    let result = crate::disk::read_block(1).await;
+    let result = disk::read_block(disk::SectorId(1)).await;
     match result {
         Ok(data) => println!("read! first byte = {:#x}", data[0]),
         Err(_) => println!("read error"),
