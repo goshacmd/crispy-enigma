@@ -24,6 +24,9 @@ pub fn init_hart() {
     interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
+// TODO: track whether we're currently in interrupt handler; use that in pause/unpause_interrupts to avoid enabling interrupts while inside an interrupt handler
+//       locking and unlocking a spinlock inside an interrupt handler will put the hart into a weird state otherwise
+
 fn activate_kernel_interrupt_handler() {
     let handler_addr = addr_of_asm_kernel_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
