@@ -1,8 +1,9 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU64, Ordering};
-use core::task::Poll;
+use core::task::{Poll, Waker};
 use crossbeam::queue::ArrayQueue;
 use futures_util::task::AtomicWaker;
 use futures_util::{Stream, StreamExt};
@@ -12,6 +13,9 @@ use crate::device::virtio_blk::{
 };
 use crate::share::Global;
 use crate::spinlock::Spinlock;
+
+// TODO: writes
+// TODO: buffer cache
 
 static VIRTIO_BLK_SINGLETON: Global<Spinlock<VirtIOBlk>> = Global::new(
     "virtio blk already initialized",
@@ -48,6 +52,7 @@ pub fn handle_virtio0_interrupt() {
 
 pub fn init_disk(virtio_blk: VirtIOBlk) {
     VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk, "virtio blk device"));
+    init_request_wakers();
 }
 
 const DISK_RESPONSE_QUEUE_SIZE: usize = 100;
@@ -93,16 +98,14 @@ pub async fn disk_response_task() {
     let mut responses = DiskResponseStream::new();
 
     while let Some(finished_req) = responses.next().await {
-        {
-            let mut result_store = RESULT_STORE.lock();
-            let id = RequestId(finished_req.req_id.0);
-            match finished_req.resp.status {
-                BlkResponseStatus::Ok => result_store.insert(id, Ok(finished_req.buf)),
-                _ => result_store.insert(id, Err(())),
-            };
-        }
+        let mut result_store = RESULT_STORE.lock();
+        let id = RequestId(finished_req.req_id.0);
+        match finished_req.resp.status {
+            BlkResponseStatus::Ok => result_store.insert(id, Ok(finished_req.buf)),
+            _ => result_store.insert(id, Err(())),
+        };
 
-        if let Some(waker) = READ_WAKER.take() {
+        if let Some(waker) = pop_waker_for_request(id) {
             waker.wake();
         }
     }
@@ -162,8 +165,29 @@ pub fn read_block(
     }
 }
 
-// TODO: support multiple wakers (one per request)
-static READ_WAKER: AtomicWaker = AtomicWaker::new();
+// Keeps request wakers in a ring buffer
+// No synchronization is used based on the assumption that buffer size will be enough to prevent concurrent writes to the same slot
+// Ideally, a task id mask based waker that wakes all pending requests would be desires to reduce memory footprint (see https://github.com/cbiffle/lilos/blob/main/os/src/exec.rs)
+const REQUEST_WAKER_RING_SIZE: usize = 20; // FIXME: larger size is desired but fails allocation on the stack in `init_request_wakers`
+static mut REQUEST_WAKERS: MaybeUninit<[AtomicWaker; REQUEST_WAKER_RING_SIZE]> =
+    MaybeUninit::uninit();
+fn init_request_wakers() {
+    unsafe {
+        REQUEST_WAKERS.write(core::array::from_fn(|_| AtomicWaker::new()));
+    }
+}
+fn add_waker_for_request(req_id: RequestId, waker: &Waker) {
+    unsafe {
+        let wakers = REQUEST_WAKERS.assume_init_mut();
+        wakers[req_id.0 as usize % REQUEST_WAKER_RING_SIZE].register(waker);
+    }
+}
+fn pop_waker_for_request(req_id: RequestId) -> Option<Waker> {
+    unsafe {
+        let wakers = REQUEST_WAKERS.assume_init_mut();
+        wakers[req_id.0 as usize % REQUEST_WAKER_RING_SIZE].take()
+    }
+}
 
 struct ReadBlockFuture {
     sector_id: SectorId,
@@ -192,7 +216,7 @@ impl Future for ReadBlockFuture {
             Err(ReadResponseErr::NotReady(token)) => request_token = token,
         };
 
-        READ_WAKER.register(cx.waker());
+        add_waker_for_request(request_token.0, cx.waker());
 
         match take_read_response(request_token) {
             Ok(data) => Poll::Ready(Ok(data)),
