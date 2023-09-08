@@ -1,5 +1,6 @@
 use core::cell::UnsafeCell;
 use core::mem;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
 use crate::share::hart_local;
@@ -126,13 +127,27 @@ struct HartExecutionState {
     current: InterThreadCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: SchedulerThread,
+    is_in_interrupt_handler: AtomicBool,
 }
 impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
             current: InterThreadCell::new(CurrentExecutionState::Scheduler),
             scheduler_thread: SchedulerThread::new(),
+            is_in_interrupt_handler: AtomicBool::new(false),
         }
+    }
+
+    fn is_in_interrupt_handler(&self) -> bool {
+        self.is_in_interrupt_handler.load(Ordering::Acquire)
+    }
+
+    fn mark_interrupt_handler_entry(&self) {
+        self.is_in_interrupt_handler.store(true, Ordering::Release);
+    }
+
+    fn mark_interrupt_handler_exit(&self) {
+        self.is_in_interrupt_handler.store(false, Ordering::Release);
     }
 
     /// Resets current hart status and returns poll result.
@@ -275,14 +290,34 @@ pub mod current_thread {
         }
     }
 
+    #[inline]
     pub fn is_running_process() -> bool {
         let exec_state = get_current_hart_exec_state();
         exec_state.is_running_process()
     }
 
+    #[inline]
     pub fn is_running_kernel_thread() -> bool {
         let exec_state = get_current_hart_exec_state();
         exec_state.is_running_kernel_thread()
+    }
+
+    #[inline]
+    pub fn is_in_interrupt_handler() -> bool {
+        let exec_state = get_current_hart_exec_state();
+        exec_state.is_in_interrupt_handler()
+    }
+
+    #[inline]
+    pub fn mark_interrupt_handler_entry() {
+        let exec_state = get_current_hart_exec_state();
+        exec_state.mark_interrupt_handler_entry()
+    }
+
+    #[inline]
+    pub fn mark_interrupt_handler_exit() {
+        let exec_state = get_current_hart_exec_state();
+        exec_state.mark_interrupt_handler_exit()
     }
 }
 

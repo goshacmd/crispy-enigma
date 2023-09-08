@@ -83,6 +83,10 @@ where
     ret
 }
 
+// TODO: use `is_in_interrupt_handler` to return early from `pause_interrupts` and `unpause_interrupts` and thereby avoid activating
+// interrupt handling when already in an interrupt handler (can happen if the interrupt handler acquires and releases a lock)
+// doing so, for some reason, breaks things in a weird way right now
+
 /// If possible, prefer `without_interrupts`.
 /// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
 /// Interrupts are actually unpaused when number of pauses and unpauses are equal.
@@ -147,6 +151,8 @@ fn handle_device_interrupt() {
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
 extern "C" fn s_kernel_trap_handler() {
+    current_thread::mark_interrupt_handler_entry();
+
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
@@ -160,7 +166,9 @@ extern "C" fn s_kernel_trap_handler() {
                 handle_clock_interrupt();
 
                 if current_thread::is_running_kernel_thread() {
+                    current_thread::mark_interrupt_handler_exit();
                     exec::yield_kernel_thread_to_scheduler();
+                    current_thread::mark_interrupt_handler_entry();
                 }
 
                 // TODO: decide if we want to give up CPU now, but only if there is a currently-running user process
@@ -178,6 +186,8 @@ extern "C" fn s_kernel_trap_handler() {
         }
     }
 
+    current_thread::mark_interrupt_handler_exit();
+
     // yield may have caused some traps to occur, restore sepc and sstatus
     s_csr::set_sepc(sepc);
     s_csr::set_sstatus(sstatus);
@@ -188,6 +198,7 @@ extern "C" fn s_kernel_trap_handler() {
 /// This runs on the user process's kernel thread, as opposed to the main hart's thread
 #[no_mangle]
 unsafe extern "C" fn s_user_trap_handler() -> ! {
+    current_thread::mark_interrupt_handler_entry();
     // Now that we're in the kernel, switch to kernel interrupt handler
     activate_kernel_interrupt_handler();
 
@@ -205,7 +216,9 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
                 handle_clock_interrupt();
 
                 // TODO: decide if we want to give up CPU now
+                current_thread::mark_interrupt_handler_exit();
                 exec::yield_process_to_scheduler();
+                current_thread::mark_interrupt_handler_entry();
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),
@@ -224,6 +237,8 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
             }
         },
     }
+
+    current_thread::mark_interrupt_handler_exit();
 
     // go back to user program
     process_kernel_thread::switch_to_user_mode();
