@@ -28,8 +28,10 @@ pub fn get_virtio_blk() -> &'static Spinlock<VirtIOBlk> {
 static RESULT_STORE: Spinlock<BTreeMap<RequestId, Result<SectorData, ()>>> =
     Spinlock::new(BTreeMap::new(), "disk result store");
 
+const INTERRUPT_HANDLER_LOCAL_QUEUE_CAP: usize = 20;
 pub fn handle_virtio0_interrupt() {
-    let response_queue: ArrayQueue<FinishedReq> = ArrayQueue::new(10);
+    let response_queue: ArrayQueue<FinishedReq> =
+        ArrayQueue::new(INTERRUPT_HANDLER_LOCAL_QUEUE_CAP);
     get_virtio_blk().lock().handle_interrupt(|finished_req| {
         DISK_RESPONSE_QUEUE
             .get()
