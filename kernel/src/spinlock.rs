@@ -79,6 +79,7 @@ struct RawSpinlock {
     name: &'static str,
     locked: AtomicBool,
     holding_hartid: Cell<Option<u8>>,
+    pause_guard: Cell<Option<trap::InterruptPauseGuard>>,
 }
 
 impl RawSpinlock {
@@ -87,6 +88,7 @@ impl RawSpinlock {
             name,
             locked: AtomicBool::new(false),
             holding_hartid: Cell::new(None),
+            pause_guard: Cell::new(None),
         }
     }
 
@@ -95,7 +97,7 @@ impl RawSpinlock {
     }
 
     pub fn try_acquire(&self) -> bool {
-        trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
+        let pause_guard = trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
 
         if self.is_holding() {
             panic!(
@@ -111,15 +113,16 @@ impl RawSpinlock {
             == Ok(false)
         {
             self.holding_hartid.set(Some(get_hartid()));
+            self.pause_guard.set(Some(pause_guard));
             true
         } else {
-            trap::unpause_interrupts();
+            drop(pause_guard);
             false
         }
     }
 
     pub fn acquire(&self) {
-        trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
+        let pause_guard = trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
 
         if self.is_holding() {
             panic!(
@@ -136,6 +139,7 @@ impl RawSpinlock {
         {}
 
         self.holding_hartid.set(Some(get_hartid()));
+        self.pause_guard.set(Some(pause_guard));
     }
 
     pub fn release(&self) {
@@ -144,9 +148,10 @@ impl RawSpinlock {
         }
 
         self.holding_hartid.set(None);
-        self.locked.store(false, Ordering::Release);
+        let pause_guard = self.pause_guard.take();
 
-        trap::unpause_interrupts(); // restore interrupts
+        self.locked.store(false, Ordering::Release);
+        drop(pause_guard); // restore interrupts
     }
 
     // TODO: smth like lock.with_lock(|| { ... }), see how MutexGuard works for scope-based (Drop, etc) idea

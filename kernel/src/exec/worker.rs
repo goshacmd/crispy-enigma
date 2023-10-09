@@ -146,7 +146,6 @@ async fn task1() {
     }
 }
 
-// FIXME: running this task makes other (non 0) harts to panic at process queue lock for some reason
 async fn task2() {
     use crate::disk;
 
@@ -157,10 +156,4 @@ async fn task2() {
         Err(_) => println!("read error"),
     }
     println!("task 2 done");
-    // FIXME: does not work, appears to get stuck on the line creating `pending_req`
-    // let block_result_token =
-    //     crate::disk::request_read_block(1).expect("could not initiate disk read");
-    // TODO: await result
-
-    // FIXME: lock / already-holding error occurs here
 }

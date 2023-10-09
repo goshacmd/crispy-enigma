@@ -24,9 +24,6 @@ pub fn init_hart() {
     interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
-// TODO: track whether we're currently in interrupt handler; use that in pause/unpause_interrupts to avoid enabling interrupts while inside an interrupt handler
-//       locking and unlocking a spinlock inside an interrupt handler will put the hart into a weird state otherwise
-
 fn activate_kernel_interrupt_handler() {
     let handler_addr = addr_of_asm_kernel_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
@@ -72,26 +69,59 @@ pub fn interrupts_off() {
 
 /// Run the passed closure by pausing interrupts before execution and unpausing after.
 /// Calls to `without_interrupts` are ok to nest. See comment for `pause_interrupts`
-// TODO: non-callback based idea: https://github.com/RWTH-OS/eduOS-rs/blob/master/src/scheduler/mod.rs
 pub fn without_interrupts<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
 {
-    pause_interrupts();
+    let pause_guard = pause_interrupts();
     let ret = f();
-    unpause_interrupts();
+    drop(pause_guard);
     ret
 }
 
-// TODO: use `is_in_interrupt_handler` to return early from `pause_interrupts` and `unpause_interrupts` and thereby avoid activating
-// interrupt handling when already in an interrupt handler (can happen if the interrupt handler acquires and releases a lock)
-// doing so, for some reason, breaks things in a weird way right now
+/// Preempts interrupts until it's dropped.
+/// Aware of whether it was created in an interrupt handler or not so that the matching unpause is not performed if the pause was not actually performed
+/// (as is the case inside interrupt handlers - we don't want to accidentally enable interrupts while inside an interrupt handler)
+pub struct InterruptPauseGuard {
+    is_in_interrupt_handler: bool,
+}
+// TODO: ideally should disallow automatic `Drop` so that unpause is always done manually
+impl InterruptPauseGuard {
+    fn new() -> Self {
+        let is_in_interrupt_handler = current_thread::is_in_interrupt_handler();
+        InterruptPauseGuard {
+            is_in_interrupt_handler,
+        }
+    }
+}
+impl Drop for InterruptPauseGuard {
+    fn drop(&mut self) {
+        if self.is_in_interrupt_handler {
+            return;
+        } else {
+            _unpause_interrupts();
+        }
+    }
+}
 
 /// If possible, prefer `without_interrupts`.
 /// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
 /// Interrupts are actually unpaused when number of pauses and unpauses are equal.
-/// If interrupts were initially off, then they will stay off
-pub fn pause_interrupts() {
+/// If interrupts were initially off, then they will stay off.
+/// `InterruptPauseGuard` ensures that the matching unpause will be performed
+#[must_use]
+pub fn pause_interrupts() -> InterruptPauseGuard {
+    let guard = InterruptPauseGuard::new();
+
+    if current_thread::is_in_interrupt_handler() {
+        return guard;
+    } else {
+        _pause_interrupts();
+        return guard;
+    }
+}
+
+fn _pause_interrupts() {
     let old = interrupts_enabled();
 
     interrupts_off();
@@ -104,7 +134,7 @@ pub fn pause_interrupts() {
     });
 }
 
-pub fn unpause_interrupts() {
+fn _unpause_interrupts() {
     if interrupts_enabled() {
         panic!("interrupts already enabled");
     }
