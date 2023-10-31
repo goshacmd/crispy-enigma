@@ -3,4 +3,6 @@ use crate::share::Global;
 use crate::spinlock::Spinlock;
 
 mod bare_disk;
+pub mod buffer_cache;
+
 pub use bare_disk::*;
