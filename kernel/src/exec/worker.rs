@@ -14,8 +14,12 @@ use crate::time::sleep;
 // TODO: proper executor, etc
 // TODO: make scheduler only run this thread when at least one task is ready to be run?
 
+pub fn get_current_task_id() -> Option<TaskId> {
+    todo!("make it work, need to be able if worker thread is currently running");
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct TaskId(usize);
+pub struct TaskId(usize);
 fn get_next_task_id() -> TaskId {
     static NEXT_TID: AtomicUsize = AtomicUsize::new(1);
 

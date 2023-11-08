@@ -42,6 +42,12 @@ pub struct SpinlockGuard<'a, T> {
     lock: &'a Spinlock<T>,
 }
 
+impl<'a, T> Drop for SpinlockGuard<'a, T> {
+    fn drop(&mut self) {
+        self.lock._release()
+    }
+}
+
 impl<'a, T> Deref for SpinlockGuard<'a, T> {
     type Target = T;
 
@@ -53,12 +59,6 @@ impl<'a, T> Deref for SpinlockGuard<'a, T> {
 impl<'a, T> DerefMut for SpinlockGuard<'a, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         unsafe { &mut *self.lock.inner_data.get() }
-    }
-}
-
-impl<'a, T> Drop for SpinlockGuard<'a, T> {
-    fn drop(&mut self) {
-        self.lock._release()
     }
 }
 

@@ -5,6 +5,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::Waker;
 use crossbeam::queue::ArrayQueue;
 
+// TODO: make this work
+
 // TODO: currently only works in context of an async kernel task. should probably be extended to work in the context of kernel threads and user processes?
 enum ExecutionContext {
     AsyncTask(*const Waker),
@@ -42,6 +44,7 @@ impl<'a, T> Drop for SleeplockGuard<'a, T> {
         self.lock._release();
     }
 }
+
 impl<'a, T> Deref for SleeplockGuard<'a, T> {
     type Target = T;
 
@@ -71,7 +74,7 @@ impl<T: core::fmt::Display> core::fmt::Display for SleeplockGuard<'_, T> {
 struct RawSleeplock {
     name: &'static str,
     locked: AtomicBool,
-    sleeping_contexts: ArrayQueue<ExecutionContext>,
+    sleepers: Sleepers,
     // FIXME: is this actually needed?
     // pause_guard: Cell<Option<trap::InterruptPauseGuard>>,
 }
@@ -81,8 +84,7 @@ impl RawSleeplock {
         RawSleeplock {
             name,
             locked: AtomicBool::new(false),
-            // FIXME: a different size?
-            sleeping_contexts: ArrayQueue::new(10),
+            sleepers: Sleepers::new(),
         }
     }
 
@@ -91,8 +93,26 @@ impl RawSleeplock {
     }
 
     fn release(&self) {
-        // TODO: wakeup!
-        while let Some(to_wake) = self.sleeping_contexts.pop() {
+        // FIXME: wakeups can probably get lost here?
+        self.locked.store(false, Ordering::Release);
+        self.sleepers.wake_all();
+    }
+}
+
+struct Sleepers {
+    contexts: ArrayQueue<ExecutionContext>,
+}
+
+impl Sleepers {
+    fn new() -> Self {
+        Sleepers {
+            // TODO: different size
+            contexts: ArrayQueue::new(10),
+        }
+    }
+
+    fn wake_all(&self) {
+        while let Some(to_wake) = self.contexts.pop() {
             match to_wake {
                 ExecutionContext::AsyncTask(waker_ptr) => {
                     let waker = unsafe { &*waker_ptr };
@@ -100,8 +120,12 @@ impl RawSleeplock {
                 }
             }
         }
-        // FIXME: wakeups can get lost here
-        self.locked.store(false, Ordering::Release)
+    }
+
+    fn add_waker(&self, waker: &Waker) {
+        let waker_ptr = waker as *const _;
+        let current_execution_context = ExecutionContext::AsyncTask(waker);
+        self.contexts.push(current_execution_context);
     }
 }
 
@@ -125,11 +149,7 @@ impl<'a> Future for SleepLockFuture<'a> {
         {
             core::task::Poll::Ready(())
         } else {
-            let waker = cx.waker() as *const _;
-            let current_execution_context = ExecutionContext::AsyncTask(waker);
-            self.raw_lock
-                .sleeping_contexts
-                .push(current_execution_context);
+            self.raw_lock.sleepers.add_waker(cx.waker());
             core::task::Poll::Pending
         }
     }
