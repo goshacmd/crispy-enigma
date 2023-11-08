@@ -271,7 +271,7 @@ unsafe impl Sync for CurrentExecutionState {}
 pub mod current_thread {
     use super::{
         get_current_hart_exec_state, CurrentExecutionState, ExecutingProcess, ExecutingThread,
-        ThreadInterruptsStatus, ThreadLocal,
+        KernelThread, ThreadInterruptsStatus, ThreadLocal,
     };
 
     // 'static within current thread's execution context, since it exists as long as the thread dose

@@ -1,5 +1,6 @@
-use crate::spinlock::Spinlock;
 use crossbeam::queue::ArrayQueue;
+
+use crate::sleeplock::Sleeplock;
 
 // TODO: implement
 // TODO: needs a sleep lock of some sort
@@ -14,9 +15,9 @@ struct Buffer([u8; BLOCK_SIZE]);
 
 struct BlockBuffer {
     block: BlockId,
-    data: Spinlock<Buffer>,
+    data: Sleeplock<Buffer>,
 }
 
 struct BufferCache {
-    buffers: Spinlock<ArrayQueue<BlockBuffer>>,
+    buffers: Sleeplock<ArrayQueue<BlockBuffer>>,
 }

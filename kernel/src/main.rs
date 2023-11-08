@@ -42,6 +42,7 @@ mod platform;
 mod program_loader;
 mod riscv;
 mod share;
+mod sleeplock;
 mod spinlock;
 mod time;
 mod trap;
