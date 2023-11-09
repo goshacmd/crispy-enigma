@@ -71,7 +71,7 @@ impl<T: core::fmt::Display> core::fmt::Display for SleeplockGuard<'_, T> {
     }
 }
 
-struct RawSleeplock {
+pub struct RawSleeplock {
     name: &'static str,
     locked: AtomicBool,
     sleepers: Sleepers,
@@ -80,7 +80,7 @@ struct RawSleeplock {
 }
 
 impl RawSleeplock {
-    fn new(name: &'static str) -> Self {
+    pub fn new(name: &'static str) -> Self {
         RawSleeplock {
             name,
             locked: AtomicBool::new(false),
@@ -88,11 +88,11 @@ impl RawSleeplock {
         }
     }
 
-    fn acquire<'a>(self: &'a Self) -> impl Future<Output = ()> + 'a {
+    pub fn acquire<'a>(self: &'a Self) -> impl Future<Output = ()> + 'a {
         SleepLockFuture { raw_lock: self }
     }
 
-    fn release(&self) {
+    pub fn release(&self) {
         // FIXME: wakeups can probably get lost here?
         self.locked.store(false, Ordering::Release);
         self.sleepers.wake_all();
