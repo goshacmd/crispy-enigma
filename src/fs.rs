@@ -1,6 +1,6 @@
 use bit_field::BitField;
 
-use std::mem::size_of_val;
+use std::mem::{size_of, size_of_val};
 
 use crate::block_device::{BlockBuf, BlockDevice};
 use crate::fs_api::{self, FsApi};
@@ -10,6 +10,44 @@ use crate::layout::{
 };
 use crate::sliced_block_device::{slice_block_dev_into_5, ExclusivelyOwnedBlockDevSlice};
 use crate::{Path, ShortAsciiString};
+
+fn read_struct<T: Copy>(buf: &BlockBuf) -> T {
+    read_struct_at_offset::<T>(buf, 0)
+}
+
+fn read_struct_at_offset<T: Copy>(buf: &BlockBuf, offset: isize) -> T {
+    if size_of::<T>() > BLOCK_SIZE {
+        panic!("cannot read a struct larger than block size");
+    }
+    if (size_of::<T>() * (offset as usize + 1)) > BLOCK_SIZE {
+        panic!("cannot read a struct at an out-of-bounds offset");
+    }
+
+    let first_ptr = &buf.0[0] as *const _ as *const T;
+    unsafe {
+        let entry_ptr = first_ptr.offset(offset);
+        entry_ptr.read_unaligned()
+    }
+}
+
+fn write_struct<T: Copy>(buf: &mut BlockBuf, val: T) {
+    write_struct_at_offset(buf, 0, val);
+}
+
+fn write_struct_at_offset<T: Copy>(buf: &mut BlockBuf, offset: isize, val: T) {
+    if size_of::<T>() > BLOCK_SIZE {
+        panic!("cannot read a struct larger than block size");
+    }
+    if (size_of::<T>() * (offset as usize + 1)) > BLOCK_SIZE {
+        panic!("cannot read a struct at an out-of-bounds offset");
+    }
+
+    let first_ptr = &mut buf.0[0] as *mut _ as *mut T;
+    unsafe {
+        let entry_ptr = first_ptr.offset(offset);
+        entry_ptr.write_unaligned(val);
+    }
+}
 
 pub async fn mkfs(dev: &mut impl BlockDevice) {
     let layout = compute_fs_layout(dev.size()).expect("too small");
@@ -39,10 +77,7 @@ pub async fn mkfs(dev: &mut impl BlockDevice) {
 
         if block_num == 0 {
             // superblock
-            let ptr = &mut empty.0[0] as *mut _ as *mut Superblock;
-            unsafe {
-                ptr.write(superblock);
-            }
+            write_struct(&mut empty, superblock);
             dev.write_block(BlockNumber(block_num as u32), &empty)
                 .await
                 .unwrap();
@@ -60,11 +95,7 @@ pub async fn mkfs(dev: &mut impl BlockDevice) {
                 .unwrap();
         } else if block_num == 1 + layout.data_bitmap_blocks + layout.inode_bitmap_blocks {
             // inode table
-            let zero_ptr = &mut empty.0[0] as *mut _ as *mut Inode;
-            let first_ptr = unsafe { zero_ptr.add(1) };
-            unsafe {
-                first_ptr.write(root);
-            }
+            write_struct_at_offset(&mut empty, 1, root);
             dev.write_block(BlockNumber(block_num as u32), &empty)
                 .await
                 .unwrap();
@@ -105,8 +136,7 @@ impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
         dev.read_block(BlockNumber(0), &mut superblk_buf)
             .await
             .map_err(|_| ())?;
-        let superblock_ptr = &mut superblk_buf.0[0] as *mut _ as *mut Superblock;
-        let superblock = unsafe { superblock_ptr.read() };
+        let superblock = read_struct::<Superblock>(&superblk_buf);
         if superblock.magic == MAGIC {
             let inode_bitmap_blocks =
                 divide_and_round_up(superblock.inode_count.0 as usize, BLOCK_SIZE) as u32;
@@ -575,10 +605,7 @@ impl<'a, Dev: BlockDevice> ManagedSuperblock<'a, Dev> {
         f(&mut self.latest);
 
         let mut superblock_buf = BlockBuf::empty();
-        let superblock_buf_ptr = &mut superblock_buf.0 as *mut _ as *mut Superblock;
-        unsafe {
-            superblock_buf_ptr.write(self.latest);
-        }
+        write_struct(&mut superblock_buf, self.latest);
 
         self.slice_dev
             .write_block(BlockNumber(0), &superblock_buf)
@@ -672,9 +699,8 @@ impl<'a, Dev: BlockDevice> InodeTable<'a, Dev> {
             .read_block(BlockNumber(page), &mut buf)
             .await
             .ok()?;
-        let first_entry_ptr = &buf.0[0] as *const u8 as *const Inode;
-        let target_ptr = unsafe { first_entry_ptr.offset(offset as isize) };
-        unsafe { Some(target_ptr.read()) }
+
+        Some(read_struct_at_offset::<Inode>(&buf, offset as isize))
     }
 
     async fn set(&mut self, inode_number: InodeNumber, inode: Inode) -> Result<(), ()> {
@@ -686,11 +712,7 @@ impl<'a, Dev: BlockDevice> InodeTable<'a, Dev> {
             .await
             .map_err(|_| ())?;
 
-        let first_entry_ptr = &mut buf.0[0] as *mut u8 as *mut Inode;
-        let target_ptr = unsafe { first_entry_ptr.offset(offset as isize) };
-        unsafe {
-            target_ptr.write(inode);
-        }
+        write_struct_at_offset(&mut buf, offset as isize, inode);
 
         self.slice_dev
             .write_block(BlockNumber(page), &buf)

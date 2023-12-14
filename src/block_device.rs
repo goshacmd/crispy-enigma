@@ -42,7 +42,7 @@ pub trait BlockDevice {
     }
 }
 
-#[repr(C, align(512))]
+#[repr(C)]
 pub struct SectorBuf(pub [u8; SECTOR_SIZE]);
 impl SectorBuf {
     pub fn empty() -> Self {
@@ -50,7 +50,7 @@ impl SectorBuf {
     }
 }
 
-#[repr(C, align(1024))]
+#[repr(C)]
 pub struct BlockBuf(pub [u8; BLOCK_SIZE]);
 impl BlockBuf {
     pub fn empty() -> Self {
@@ -101,7 +101,7 @@ impl<'a> Iterator for SectorOfBlockIter<'a> {
     }
 }
 
-struct MutSectorOfBlockIter<'a> {
+pub struct MutSectorOfBlockIter<'a> {
     block: &'a mut BlockBuf,
     offset: usize,
 }

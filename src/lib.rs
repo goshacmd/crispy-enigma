@@ -13,7 +13,7 @@ pub use path::Path;
 pub use short_string::ShortAsciiString;
 
 // TODO: block device: helpers to read into arbitrary length buffers instead of fixed size (block/sector) buffers
-// TODO: do not align raw buffers, but do ensure alignment when needing to parse these as data structures
+// TODO: pool of buffers for reads, to avoid allocations
 
 // TODO: avoid stack allocations of buffers, allocate on the heap directly
 
@@ -21,6 +21,8 @@ pub use short_string::ShortAsciiString;
 
 // TODO: locks/etc
 
+// TODO: multi-block files
+// TODO: multi-level block pointers
 // TODO: delete files
 // TODO: rename files
 // TODO: arbitrary-length file names (affects encoding/decoding)
