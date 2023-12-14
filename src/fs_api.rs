@@ -1,7 +1,7 @@
 use crate::layout::InodeNumber;
 use crate::{Path, ShortAsciiString};
 
-// TODO: mkdir, files in dirs/hierarchies, etc
+// TODO: remove files & empty directories, etc
 // TODO: enums for error values?
 // TODO: path type
 
@@ -22,15 +22,15 @@ pub struct Stat {
 }
 
 pub trait FsApi {
-    fn mkdir(&mut self, path: &Path) -> Result<InodeNumber, &'static str>;
+    async fn mkdir(&mut self, path: &Path) -> Result<InodeNumber, &'static str>;
 
-    fn touch(&mut self, path: &Path) -> Result<InodeNumber, &'static str>;
+    async fn touch(&mut self, path: &Path) -> Result<InodeNumber, &'static str>;
 
-    fn read_file_all(&mut self, path: &Path) -> Result<Vec<u8>, &'static str>;
+    async fn read_file_all(&mut self, path: &Path) -> Result<Vec<u8>, &'static str>;
 
-    fn write_file_all(&mut self, path: &Path, content: &[u8]) -> Result<(), &'static str>;
+    async fn write_file_all(&mut self, path: &Path, content: &[u8]) -> Result<(), &'static str>;
 
-    fn read_dir(&mut self, path: &Path) -> Result<Vec<DirectoryEntry>, &'static str>;
+    async fn read_dir(&mut self, path: &Path) -> Result<Vec<DirectoryEntry>, &'static str>;
 
-    fn stat(&mut self, path: &Path) -> Result<Stat, &'static str>;
+    async fn stat(&mut self, path: &Path) -> Result<Stat, &'static str>;
 }

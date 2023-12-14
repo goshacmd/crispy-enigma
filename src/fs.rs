@@ -11,7 +11,7 @@ use crate::layout::{
 use crate::sliced_block_device::{slice_block_dev_into_5, ExclusivelyOwnedBlockDevSlice};
 use crate::{Path, ShortAsciiString};
 
-pub fn mkfs(dev: &mut impl BlockDevice) {
+pub async fn mkfs(dev: &mut impl BlockDevice) {
     let layout = compute_fs_layout(dev.size()).expect("too small");
 
     let mut superblock = Superblock {
@@ -22,8 +22,6 @@ pub fn mkfs(dev: &mut impl BlockDevice) {
         free_data_blocks: BlockNumber(layout.max_data_blocks as u32),
         free_inodes: InodeNumber(layout.max_inodes as u32),
     };
-
-    let root_directory = DirectoryContents::empty();
 
     let mut root = Inode {
         kind: InodeKind::Directory,
@@ -45,15 +43,21 @@ pub fn mkfs(dev: &mut impl BlockDevice) {
             unsafe {
                 ptr.write(superblock);
             }
-            dev.write_block(BlockNumber(block_num as u32), &empty);
+            dev.write_block(BlockNumber(block_num as u32), &empty)
+                .await
+                .unwrap();
         } else if block_num == 1 {
             // data bitmap
             empty.0[0].set_bit(1, true);
-            dev.write_block(BlockNumber(block_num as u32), &empty);
+            dev.write_block(BlockNumber(block_num as u32), &empty)
+                .await
+                .unwrap();
         } else if block_num == 1 + layout.data_bitmap_blocks {
             // inode bitmap
             empty.0[0].set_bit(1, true);
-            dev.write_block(BlockNumber(block_num as u32), &empty);
+            dev.write_block(BlockNumber(block_num as u32), &empty)
+                .await
+                .unwrap();
         } else if block_num == 1 + layout.data_bitmap_blocks + layout.inode_bitmap_blocks {
             // inode table
             let zero_ptr = &mut empty.0[0] as *mut _ as *mut Inode;
@@ -61,7 +65,9 @@ pub fn mkfs(dev: &mut impl BlockDevice) {
             unsafe {
                 first_ptr.write(root);
             }
-            dev.write_block(BlockNumber(block_num as u32), &empty);
+            dev.write_block(BlockNumber(block_num as u32), &empty)
+                .await
+                .unwrap();
         } else if block_num
             == 1 + layout.data_bitmap_blocks
                 + layout.inode_bitmap_blocks
@@ -74,9 +80,13 @@ pub fn mkfs(dev: &mut impl BlockDevice) {
             for idx in 0..bytes.len() {
                 empty.0[idx] = bytes[idx];
             }
-            dev.write_block(BlockNumber(block_num as u32), &empty);
+            dev.write_block(BlockNumber(block_num as u32), &empty)
+                .await
+                .unwrap();
         } else {
-            dev.write_block(BlockNumber(block_num as u32), &empty);
+            dev.write_block(BlockNumber(block_num as u32), &empty)
+                .await
+                .unwrap();
         }
     }
 }
@@ -90,9 +100,11 @@ pub struct Fs<'a, Dev: BlockDevice> {
 }
 
 impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
-    pub fn init(dev: &'a mut Dev) -> Result<Self, ()> {
+    pub async fn init(dev: &'a mut Dev) -> Result<Self, ()> {
         let mut superblk_buf = BlockBuf::empty();
-        dev.read_block(BlockNumber(0), &mut superblk_buf);
+        dev.read_block(BlockNumber(0), &mut superblk_buf)
+            .await
+            .map_err(|_| ())?;
         let superblock_ptr = &mut superblk_buf.0[0] as *mut _ as *mut Superblock;
         let superblock = unsafe { superblock_ptr.read() };
         if superblock.magic == MAGIC {
@@ -154,7 +166,7 @@ impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
 
     // TODO: refactor similarities out of mk_dir and mk_file
 
-    fn mk_dir(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
+    async fn mk_dir(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
         if path.segments().len() == 0 {
             return Err("root directory already exists");
         }
@@ -164,14 +176,19 @@ impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
 
         let holder_dir_inode_num = self
             .resolve_path_to_inode(&holder_dir_path)
+            .await
             .ok_or("could not find parent directory")?;
-        let mut holder_dir = Directory::new(holder_dir_inode_num);
-        let mut contents = holder_dir.read(self)?;
+        let holder_dir = Directory::new(holder_dir_inode_num);
+        let mut contents = holder_dir.read(self).await?;
 
-        let new_dir_inode_num = self._allocate_inode().ok_or("not enough free space left")?;
+        let new_dir_inode_num = self
+            ._allocate_inode()
+            .await
+            .ok_or("not enough free space left")?;
         let new_dir_inode = Inode::empty_dir();
         self.inode_table
             .set(new_dir_inode_num, new_dir_inode)
+            .await
             .map_err(|_| "could not create inode")?;
 
         contents
@@ -180,25 +197,30 @@ impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
                 inode_num: new_dir_inode_num,
             })
             .expect("could not add file to directory");
-        holder_dir.write(self, &contents);
+        holder_dir.write(self, &contents).await?;
 
         Ok(new_dir_inode_num)
     }
 
-    fn mk_file(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
+    async fn mk_file(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
         let (holder_dir_path, new_file) =
             path.dirname_and_filename().ok_or("could not parse path")?;
 
         let holder_dir_inode_num = self
             .resolve_path_to_inode(&holder_dir_path)
+            .await
             .ok_or("could not find parent directory")?;
-        let mut holder_dir = Directory::new(holder_dir_inode_num);
-        let mut contents = holder_dir.read(self)?;
+        let holder_dir = Directory::new(holder_dir_inode_num);
+        let mut contents = holder_dir.read(self).await?;
 
-        let new_file_inode_num = self._allocate_inode().ok_or("not enough free space left")?;
+        let new_file_inode_num = self
+            ._allocate_inode()
+            .await
+            .ok_or("not enough free space left")?;
         let new_file_inode = Inode::empty_file();
         self.inode_table
             .set(new_file_inode_num, new_file_inode)
+            .await
             .map_err(|_| "could not create inode")?;
 
         contents
@@ -207,12 +229,12 @@ impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
                 inode_num: new_file_inode_num,
             })
             .expect("could not add file to directory");
-        holder_dir.write(self, &contents);
+        holder_dir.write(self, &contents).await?;
 
         Ok(new_file_inode_num)
     }
 
-    fn resolve_path_to_inode(&mut self, path: &Path) -> Option<InodeNumber> {
+    async fn resolve_path_to_inode(&mut self, path: &Path) -> Option<InodeNumber> {
         if path.segments().len() == 0 {
             // root dir
             return Some(InodeNumber(1));
@@ -223,77 +245,87 @@ impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
         remaining_segments.reverse();
 
         let mut holder_dir = Directory::new(InodeNumber(1));
-        let mut contents = holder_dir.read(self).ok()?;
+        let mut contents = holder_dir.read(self).await.ok()?;
 
         while let Some(seg_name) = remaining_segments.pop() {
             let inode_num = contents.find(seg_name)?;
             holder_dir = Directory::new(inode_num);
-            contents = holder_dir.read(self).ok()?;
+            contents = holder_dir.read(self).await.ok()?;
         }
 
         contents.find(filename)
     }
 
-    fn _allocate_inode(&mut self) -> Option<InodeNumber> {
+    async fn _allocate_inode(&mut self) -> Option<InodeNumber> {
         if self.superblock.get_latest().free_inodes.0 < 1 {
             return None;
         }
 
-        let num = self.inode_bitmap.allocate().expect("impossible state");
+        let num = self
+            .inode_bitmap
+            .allocate()
+            .await
+            .expect("impossible state");
 
-        self.superblock.decrement_free_inodes(1);
+        self.superblock.decrement_free_inodes(1).await.ok()?;
 
         Some(InodeNumber(num))
     }
 
-    fn _allocate_data_block(&mut self) -> Option<BlockNumber> {
+    async fn _allocate_data_block(&mut self) -> Option<BlockNumber> {
         if self.superblock.get_latest().free_data_blocks.0 < 1 {
             return None;
         }
 
-        let num = self.data_bitmap.allocate().expect("impossible state");
+        let num = self.data_bitmap.allocate().await.expect("impossible state");
 
-        self.superblock.decrement_data_blocks(1);
+        self.superblock.decrement_data_blocks(1).await.ok()?;
 
         Some(BlockNumber(num))
     }
 
-    fn _free_data_block(&mut self, block_num: BlockNumber) {
-        self.data_bitmap.free(block_num.0);
-        self.superblock.increment_data_blocks(1);
-        self.data_blocks.write(block_num, &BlockBuf::empty());
+    async fn _free_data_block(&mut self, block_num: BlockNumber) -> Result<(), &'static str> {
+        self.data_bitmap.free(block_num.0).await?;
+        self.superblock.increment_data_blocks(1).await?;
+        self.data_blocks
+            .write(block_num, &BlockBuf::empty())
+            .await?;
+        Ok(())
     }
 }
 
 impl<'a, Dev: BlockDevice> FsApi for Fs<'a, Dev> {
-    fn mkdir(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
-        self.mk_dir(path)
+    async fn mkdir(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
+        self.mk_dir(path).await
     }
 
-    fn touch(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
-        self.mk_file(path)
+    async fn touch(&mut self, path: &Path) -> Result<InodeNumber, &'static str> {
+        self.mk_file(path).await
     }
 
-    fn read_file_all(&mut self, path: &Path) -> Result<Vec<u8>, &'static str> {
+    async fn read_file_all(&mut self, path: &Path) -> Result<Vec<u8>, &'static str> {
         let inode_num = self
             .resolve_path_to_inode(path)
+            .await
             .ok_or("file does not exist")?;
-        read_all(self, inode_num)
+        read_all(self, inode_num).await
     }
 
-    fn write_file_all(&mut self, path: &Path, content: &[u8]) -> Result<(), &'static str> {
+    async fn write_file_all(&mut self, path: &Path, content: &[u8]) -> Result<(), &'static str> {
         let inode_num = self
             .resolve_path_to_inode(path)
+            .await
             .ok_or("file does not exist")?;
-        write_all(self, inode_num, content)
+        write_all(self, inode_num, content).await
     }
 
-    fn read_dir(&mut self, path: &Path) -> Result<Vec<fs_api::DirectoryEntry>, &'static str> {
+    async fn read_dir(&mut self, path: &Path) -> Result<Vec<fs_api::DirectoryEntry>, &'static str> {
         let inode_num = self
             .resolve_path_to_inode(path)
+            .await
             .ok_or("could not resolve path")?;
         let root_dir = Directory::new(inode_num);
-        let contents = root_dir.read(self)?;
+        let contents = root_dir.read(self).await?;
         let mut out = Vec::<fs_api::DirectoryEntry>::with_capacity(contents.len());
 
         for entry in contents.0 {
@@ -306,13 +338,15 @@ impl<'a, Dev: BlockDevice> FsApi for Fs<'a, Dev> {
         Ok(out)
     }
 
-    fn stat(&mut self, path: &Path) -> Result<fs_api::Stat, &'static str> {
+    async fn stat(&mut self, path: &Path) -> Result<fs_api::Stat, &'static str> {
         let inode_num = self
             .resolve_path_to_inode(path)
+            .await
             .ok_or("file does not exist")?;
         let inode = self
             .inode_table
             .get(inode_num)
+            .await
             .ok_or("inode does not exist")?;
 
         Ok(fs_api::Stat {
@@ -326,13 +360,14 @@ impl<'a, Dev: BlockDevice> FsApi for Fs<'a, Dev> {
     }
 }
 
-fn read_all<'a, 'b: 'a, Dev: BlockDevice>(
+async fn read_all<'a, 'b: 'a, Dev: BlockDevice>(
     fs: &'a mut Fs<'b, Dev>,
     inode_num: InodeNumber,
 ) -> Result<Vec<u8>, &'static str> {
     let inode = fs
         .inode_table
         .get(inode_num)
+        .await
         .ok_or("could not find the inode")?;
     let mut out_buf = Vec::<u8>::with_capacity(inode.size as usize);
     // TODO: read more than one block if needed
@@ -342,7 +377,9 @@ fn read_all<'a, 'b: 'a, Dev: BlockDevice>(
     }
 
     let mut block_buf = BlockBuf::empty(); // FIXME: read into out_buf directly? (might be unsafe + needs block device support)
-    fs.data_blocks.read(inode.direct_blocks[0], &mut block_buf);
+    fs.data_blocks
+        .read(inode.direct_blocks[0], &mut block_buf)
+        .await?;
     for byte_idx in 0..inode.size {
         out_buf.push(block_buf.0[byte_idx as usize]);
     }
@@ -350,7 +387,7 @@ fn read_all<'a, 'b: 'a, Dev: BlockDevice>(
     Ok(out_buf)
 }
 
-fn write_all<'a, 'b: 'a, Dev: BlockDevice>(
+async fn write_all<'a, 'b: 'a, Dev: BlockDevice>(
     fs: &'a mut Fs<'b, Dev>,
     inode_num: InodeNumber,
     data: &[u8],
@@ -358,6 +395,7 @@ fn write_all<'a, 'b: 'a, Dev: BlockDevice>(
     let mut inode = fs
         .inode_table
         .get(inode_num)
+        .await
         .ok_or("could not find the inode")?;
 
     let blocks = divide_and_round_up(data.len(), BLOCK_SIZE);
@@ -374,6 +412,7 @@ fn write_all<'a, 'b: 'a, Dev: BlockDevice>(
         inode.direct_blocks[0] = BlockNumber(0);
         fs.inode_table
             .set(inode_num, inode)
+            .await
             .map_err(|_| "could not update inode")?;
         return Ok(());
     }
@@ -386,16 +425,19 @@ fn write_all<'a, 'b: 'a, Dev: BlockDevice>(
         inode.block_count = BlockNumber(1);
         let block_num = fs
             ._allocate_data_block()
+            .await
             .ok_or("could not allocate a block")?;
         inode.direct_blocks[0] = block_num;
         fs.inode_table
             .set(inode_num, inode)
+            .await
             .map_err(|_| "could not update inode")?;
     }
 
     inode.size = data.len() as u64;
     fs.inode_table
         .set(inode_num, inode)
+        .await
         .map_err(|_| "could not update inode")?;
 
     let mut block_buf = BlockBuf::empty();
@@ -403,7 +445,9 @@ fn write_all<'a, 'b: 'a, Dev: BlockDevice>(
         block_buf.0[idx] = data[idx];
     }
 
-    fs.data_blocks.write(inode.direct_blocks[0], &block_buf);
+    fs.data_blocks
+        .write(inode.direct_blocks[0], &block_buf)
+        .await?;
 
     Ok(())
 }
@@ -417,7 +461,7 @@ impl Directory {
         Directory { inode_num }
     }
 
-    fn read<'a, 'b: 'a, Dev: BlockDevice>(
+    async fn read<'a, 'b: 'a, Dev: BlockDevice>(
         &self,
         fs: &'a mut Fs<'b, Dev>,
     ) -> Result<DirectoryContents, &'static str> {
@@ -425,21 +469,22 @@ impl Directory {
         let inode = fs
             .inode_table
             .get(self.inode_num)
+            .await
             .ok_or("could not find inode")?;
         if inode.kind != InodeKind::Directory {
             return Err("not a directory");
         }
-        let bytes = read_all(fs, self.inode_num)?;
+        let bytes = read_all(fs, self.inode_num).await?;
         deserialize_directory_contents(bytes.as_slice()).ok_or("could not parse directory")
     }
 
-    fn write<'a, 'b: 'a, Dev: BlockDevice>(
+    async fn write<'a, 'b: 'a, Dev: BlockDevice>(
         &self,
         fs: &'a mut Fs<'b, Dev>,
         contents: &DirectoryContents,
     ) -> Result<(), &'static str> {
         let bytes = serialize_directory_contents(contents);
-        write_all(fs, self.inode_num, bytes.as_slice())
+        write_all(fs, self.inode_num, bytes.as_slice()).await
     }
 }
 
@@ -526,7 +571,7 @@ impl<'a, Dev: BlockDevice> ManagedSuperblock<'a, Dev> {
         &self.latest
     }
 
-    fn update<F: FnOnce(&mut Superblock)>(&mut self, f: F) {
+    async fn update<F: FnOnce(&mut Superblock)>(&mut self, f: F) -> Result<(), &'static str> {
         f(&mut self.latest);
 
         let mut superblock_buf = BlockBuf::empty();
@@ -535,31 +580,37 @@ impl<'a, Dev: BlockDevice> ManagedSuperblock<'a, Dev> {
             superblock_buf_ptr.write(self.latest);
         }
 
-        self.slice_dev.write_block(BlockNumber(0), &superblock_buf);
+        self.slice_dev
+            .write_block(BlockNumber(0), &superblock_buf)
+            .await
     }
 
-    fn decrement_free_inodes(&mut self, by: u32) {
+    async fn decrement_free_inodes(&mut self, by: u32) -> Result<(), &'static str> {
         self.update(|superblock| {
             superblock.free_inodes.0 -= by;
         })
+        .await
     }
 
-    fn increment_free_inodes(&mut self, by: u32) {
+    async fn increment_free_inodes(&mut self, by: u32) -> Result<(), &'static str> {
         self.update(|superblock| {
             superblock.free_inodes.0 += by;
         })
+        .await
     }
 
-    fn decrement_data_blocks(&mut self, by: u32) {
+    async fn decrement_data_blocks(&mut self, by: u32) -> Result<(), &'static str> {
         self.update(|superblock| {
             superblock.free_data_blocks.0 -= by;
         })
+        .await
     }
 
-    fn increment_data_blocks(&mut self, by: u32) {
+    async fn increment_data_blocks(&mut self, by: u32) -> Result<(), &'static str> {
         self.update(|superblock| {
             superblock.free_data_blocks.0 += by;
         })
+        .await
     }
 }
 
@@ -568,11 +619,11 @@ struct ManagedBitmap<'a, Dev: BlockDevice> {
     slice_dev: ExclusivelyOwnedBlockDevSlice<'a, Dev>,
 }
 impl<'a, Dev: BlockDevice> ManagedBitmap<'a, Dev> {
-    fn allocate(&mut self) -> Option<u32> {
+    async fn allocate(&mut self) -> Option<u32> {
         'pages: for page in 0..self.slice_dev.len().0 {
             let block = BlockNumber(page);
             let mut buf = BlockBuf::empty();
-            self.slice_dev.read_block(block, &mut buf);
+            self.slice_dev.read_block(block, &mut buf).await.ok()?;
             'lines: for line in 0..BLOCK_SIZE {
                 'bits: for bit in 0..8 {
                     // never allocate inode/data block #0
@@ -583,7 +634,7 @@ impl<'a, Dev: BlockDevice> ManagedBitmap<'a, Dev> {
                         let idx = (page * BLOCK_SIZE as u32 * 8) + (line as u32 * 8) + bit as u32;
 
                         buf.0[line].set_bit(bit, true);
-                        self.slice_dev.write_block(block, &buf);
+                        self.slice_dev.write_block(block, &buf).await.ok()?;
                         return Some(idx);
                     }
                 }
@@ -593,7 +644,7 @@ impl<'a, Dev: BlockDevice> ManagedBitmap<'a, Dev> {
         return None;
     }
 
-    fn free(&mut self, idx: u32) {
+    async fn free(&mut self, idx: u32) -> Result<(), &'static str> {
         let page = idx / BLOCK_SIZE as u32;
         let offset = idx % BLOCK_SIZE as u32;
         let line = offset / 8;
@@ -601,9 +652,11 @@ impl<'a, Dev: BlockDevice> ManagedBitmap<'a, Dev> {
 
         let block = BlockNumber(page);
         let mut buf = BlockBuf::empty();
-        self.slice_dev.read_block(block, &mut buf);
+        self.slice_dev.read_block(block, &mut buf).await?;
         buf.0[line as usize].set_bit(bit as usize, false);
-        self.slice_dev.write_block(block, &buf);
+        self.slice_dev.write_block(block, &buf).await?;
+
+        Ok(())
     }
 }
 
@@ -611,21 +664,27 @@ struct InodeTable<'a, Dev: BlockDevice> {
     slice_dev: ExclusivelyOwnedBlockDevSlice<'a, Dev>,
 }
 impl<'a, Dev: BlockDevice> InodeTable<'a, Dev> {
-    fn get(&mut self, inode_number: InodeNumber) -> Option<Inode> {
+    async fn get(&mut self, inode_number: InodeNumber) -> Option<Inode> {
         let (page, offset) = self.get_page_and_offset(inode_number)?;
 
         let mut buf = BlockBuf::empty();
-        self.slice_dev.read_block(BlockNumber(page), &mut buf);
+        self.slice_dev
+            .read_block(BlockNumber(page), &mut buf)
+            .await
+            .ok()?;
         let first_entry_ptr = &buf.0[0] as *const u8 as *const Inode;
         let target_ptr = unsafe { first_entry_ptr.offset(offset as isize) };
         unsafe { Some(target_ptr.read()) }
     }
 
-    fn set(&mut self, inode_number: InodeNumber, inode: Inode) -> Result<(), ()> {
+    async fn set(&mut self, inode_number: InodeNumber, inode: Inode) -> Result<(), ()> {
         let (page, offset) = self.get_page_and_offset(inode_number).ok_or(())?;
 
         let mut buf = BlockBuf::empty();
-        self.slice_dev.read_block(BlockNumber(page), &mut buf);
+        self.slice_dev
+            .read_block(BlockNumber(page), &mut buf)
+            .await
+            .map_err(|_| ())?;
 
         let first_entry_ptr = &mut buf.0[0] as *mut u8 as *mut Inode;
         let target_ptr = unsafe { first_entry_ptr.offset(offset as isize) };
@@ -633,21 +692,29 @@ impl<'a, Dev: BlockDevice> InodeTable<'a, Dev> {
             target_ptr.write(inode);
         }
 
-        self.slice_dev.write_block(BlockNumber(page), &buf);
+        self.slice_dev
+            .write_block(BlockNumber(page), &buf)
+            .await
+            .map_err(|_| ())?;
 
         Ok(())
     }
 
-    fn update<F: FnOnce(&mut Inode)>(&mut self, inode_number: InodeNumber, f: F) -> Result<(), ()> {
-        let mut inode = self.get(inode_number).ok_or(())?;
+    async fn update<F: FnOnce(&mut Inode)>(
+        &mut self,
+        inode_number: InodeNumber,
+        f: F,
+    ) -> Result<(), ()> {
+        let mut inode = self.get(inode_number).await.ok_or(())?;
         f(&mut inode);
-        self.set(inode_number, inode)
+        self.set(inode_number, inode).await
     }
 
-    fn update_size(&mut self, inode_number: InodeNumber, new_size: u64) -> Result<(), ()> {
+    async fn update_size(&mut self, inode_number: InodeNumber, new_size: u64) -> Result<(), ()> {
         self.update(inode_number, |inode| {
             inode.size = new_size;
         })
+        .await
     }
 
     fn get_page_and_offset(&self, inode_number: InodeNumber) -> Option<(u32, u32)> {
@@ -666,12 +733,20 @@ struct DataBlocks<'a, Dev: BlockDevice> {
 impl<'a, Dev: BlockDevice> DataBlocks<'a, Dev> {
     // TODO: read at most `size` into buf?
 
-    fn read(&mut self, block_number: BlockNumber, buf: &mut BlockBuf) {
-        self.slice_dev.read_block(block_number, buf);
+    async fn read(
+        &mut self,
+        block_number: BlockNumber,
+        buf: &mut BlockBuf,
+    ) -> Result<(), &'static str> {
+        self.slice_dev.read_block(block_number, buf).await
     }
 
-    fn write(&mut self, block_number: BlockNumber, buf: &BlockBuf) {
-        self.slice_dev.write_block(block_number, buf);
+    async fn write(
+        &mut self,
+        block_number: BlockNumber,
+        buf: &BlockBuf,
+    ) -> Result<(), &'static str> {
+        self.slice_dev.write_block(block_number, buf).await
     }
 }
 

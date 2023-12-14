@@ -86,21 +86,33 @@ impl<'a, Dev: BlockDevice> ExclusivelyOwnedBlockDevSlice<'a, Dev> {
         self.len
     }
 
-    pub fn read_block(&mut self, block_num: BlockNumber, dest: &mut BlockBuf) {
+    pub async fn read_block(
+        &mut self,
+        block_num: BlockNumber,
+        dest: &mut BlockBuf,
+    ) -> Result<(), &'static str> {
         if block_num >= self.len {
             panic!("attempting to read an out-of-bounds block");
         }
         unsafe {
-            (*self.dev_ptr).read_block(self.starting_block + block_num, dest);
+            (*self.dev_ptr)
+                .read_block(self.starting_block + block_num, dest)
+                .await
         }
     }
 
-    pub fn write_block(&mut self, block_num: BlockNumber, src: &BlockBuf) {
+    pub async fn write_block(
+        &mut self,
+        block_num: BlockNumber,
+        src: &BlockBuf,
+    ) -> Result<(), &'static str> {
         if block_num >= self.len {
             panic!("attempting to write an out-of-bounds block");
         }
         unsafe {
-            (*self.dev_ptr).write_block(self.starting_block + block_num, src);
+            (*self.dev_ptr)
+                .write_block(self.starting_block + block_num, src)
+                .await
         }
     }
 }
