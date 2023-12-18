@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use crate::layout::InodeNumber;
 use crate::{Path, ShortAsciiString};
 

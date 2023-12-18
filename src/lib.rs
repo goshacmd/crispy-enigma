@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), no_std)]
+
 mod block_device;
 mod fs;
 mod fs_api;
@@ -11,6 +13,11 @@ pub use fs::{mkfs, Fs};
 pub use fs_api::FsApi;
 pub use path::Path;
 pub use short_string::ShortAsciiString;
+
+use crate::block_device::{BlockDevice, SectorBuf};
+use crate::layout::SECTOR_SIZE;
+
+extern crate alloc;
 
 // TODO: block device: helpers to read into arbitrary length buffers instead of fixed size (block/sector) buffers
 // TODO: pool of buffers for reads, to avoid allocations
@@ -30,12 +37,54 @@ pub use short_string::ShortAsciiString;
 // TODO: metadata - created at, updated at, etc
 // TODO: better read/write api? (instead of reading/writing all at once)
 
+pub struct InMemoryBlockDev<'a> {
+    mem: &'a mut [u8],
+    size: usize,
+}
+
+impl<'a> InMemoryBlockDev<'a> {
+    pub fn new(mem: &'a mut [u8]) -> Self {
+        let size = mem.len();
+        InMemoryBlockDev { mem, size }
+    }
+}
+
+impl<'a> BlockDevice for InMemoryBlockDev<'a> {
+    fn size(&self) -> usize {
+        self.size
+    }
+
+    async fn read(&mut self, sector: usize, dest: &mut SectorBuf) -> Result<(), &'static str> {
+        if sector >= self.size / SECTOR_SIZE {
+            return Err("trying to read an out-of-bounds sector");
+        }
+
+        let src = &self.mem[(sector * SECTOR_SIZE)] as *const _;
+        unsafe {
+            core::ptr::copy(src, &mut dest.0 as *mut _, SECTOR_SIZE);
+        }
+        Ok(())
+    }
+
+    async fn write(&mut self, sector: usize, src: &SectorBuf) -> Result<(), &'static str> {
+        if sector >= self.size / SECTOR_SIZE {
+            return Err("trying to read an out-of-bounds sector");
+        }
+
+        let dst = &mut self.mem[(sector * SECTOR_SIZE)] as *mut _;
+        unsafe {
+            core::ptr::copy(&src.0 as *const _, dst, SECTOR_SIZE);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
-    use crate::block_device::{BlockDevice, SectorBuf};
     use crate::fs_debug_walker::print_fs_debug;
-    use crate::layout::SECTOR_SIZE;
 
     macro_rules! aw {
         ($e:expr) => {
@@ -43,45 +92,20 @@ mod tests {
         };
     }
 
-    pub struct InMemoryBlockDev<'a> {
-        mem: &'a mut [u8],
-        size: usize,
+    struct Out {
+        stdout: std::io::Stdout,
+    }
+    impl Out {
+        fn get() -> Self {
+            Out {
+                stdout: std::io::stdout(),
+            }
+        }
     }
 
-    impl<'a> InMemoryBlockDev<'a> {
-        pub fn new(mem: &'a mut [u8]) -> Self {
-            let size = mem.len();
-            InMemoryBlockDev { mem, size }
-        }
-    }
-
-    impl<'a> BlockDevice for InMemoryBlockDev<'a> {
-        fn size(&self) -> usize {
-            self.size
-        }
-
-        async fn read(&mut self, sector: usize, dest: &mut SectorBuf) -> Result<(), &'static str> {
-            if sector >= self.size / SECTOR_SIZE {
-                return Err("trying to read an out-of-bounds sector");
-            }
-
-            let src = &self.mem[(sector * SECTOR_SIZE)] as *const _;
-            unsafe {
-                core::ptr::copy(src, &mut dest.0 as *mut _, SECTOR_SIZE);
-            }
-            Ok(())
-        }
-
-        async fn write(&mut self, sector: usize, src: &SectorBuf) -> Result<(), &'static str> {
-            if sector >= self.size / SECTOR_SIZE {
-                return Err("trying to read an out-of-bounds sector");
-            }
-
-            let dst = &mut self.mem[(sector * SECTOR_SIZE)] as *mut _;
-            unsafe {
-                core::ptr::copy(&src.0 as *const _, dst, SECTOR_SIZE);
-            }
-            Ok(())
+    impl core::fmt::Write for Out {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            write!(self.stdout, "{}", s).map_err(|_| core::fmt::Error)
         }
     }
 
@@ -134,7 +158,7 @@ mod tests {
                 assert_eq!(mydir_entries.len(), 1);
                 assert_eq!(mydir_entries[0].filename.to_str(), "fi");
 
-                print_fs_debug(&mut fs).await;
+                print_fs_debug(&mut Out::get(), &mut fs).await;
 
                 assert_eq!(4, 4);
             }

@@ -91,7 +91,7 @@ impl Inode {
         self.block_count.0 == 0
     }
 }
-pub const INODE_TABLE_ENTRY_SIZE: usize = std::mem::size_of::<Inode>();
+pub const INODE_TABLE_ENTRY_SIZE: usize = core::mem::size_of::<Inode>();
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 use bit_field::BitField;
 
-use std::mem::{size_of, size_of_val};
+use alloc::vec::Vec;
+use core::mem::{size_of, size_of_val};
 
 use crate::block_device::{BlockBuf, BlockDevice};
 use crate::fs_api::{self, FsApi};
@@ -774,7 +775,7 @@ impl<'a, Dev: BlockDevice> DataBlocks<'a, Dev> {
 
 const DIRECTORY_ENTRIES_PER_BLOCK: usize = BLOCK_SIZE / DIRECTORY_ENTRY_SIZE;
 
-const DIRECTORY_ENTRY_SIZE: usize = std::mem::size_of::<DirectoryEntry>();
+const DIRECTORY_ENTRY_SIZE: usize = core::mem::size_of::<DirectoryEntry>();
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

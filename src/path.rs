@@ -1,3 +1,6 @@
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use crate::short_string::ShortAsciiString;
 
 // TODO: escape sequences, etc - support spaces and escaped slashes inside segments

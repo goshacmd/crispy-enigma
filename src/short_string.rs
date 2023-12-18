@@ -1,3 +1,5 @@
+use alloc::string::String;
+
 // TODO: extend? better yet, make directories work with arbitrary-length filenames
 
 const MAX_SHORT_ASCII_STRING_LENGTH: usize = 10;
