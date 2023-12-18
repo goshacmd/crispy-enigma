@@ -113,7 +113,7 @@ fn non_kernel_level2_indices() -> impl Iterator<Item = usize> {
 }
 
 const WORKER_STACK_GUARD_PAGES: usize = 1;
-const WORKER_STACK_PAGES: usize = 2;
+const WORKER_STACK_PAGES: usize = 4;
 
 pub struct KernelAddressSpace {
     address_space: AddressSpace,

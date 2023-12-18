@@ -1,4 +1,15 @@
-use std::{env, fs, io::Write, path::PathBuf};
+use std::{env, fs};
+
+use rrosfs::{mkfs, InMemoryBlockDev};
+
+macro_rules! aw {
+    ($e:expr) => {
+        tokio_test::block_on($e)
+    };
+}
+
+// FIXME: for some reason, setting this to >= 8Mb causes build to segfault with: signal: 11, SIGSEGV: invalid memory reference
+const DISK_SIZE: usize = 5 * 1024 * 1024;
 
 fn main() {
     let current_dir = env::current_dir().unwrap();
@@ -8,16 +19,15 @@ fn main() {
     println!("cargo:rustc-link-arg=-T{}", linker_script_path_str);
     println!("cargo:rerun-if-changed={}", linker_script_path_str);
 
-    let disk_img_path = current_dir.join("../disk.img");
-    make_fs(disk_img_path);
-}
+    let mut buf: [u8; DISK_SIZE] = [0; DISK_SIZE];
+    let mut dev = InMemoryBlockDev::new(&mut buf);
 
-// TODO: create an actual file system and fill it with files
-const FS_SIZE: usize = 10 * 1024 * 1024;
-fn make_fs(path: PathBuf) {
-    let mut img_file = fs::File::create(path).unwrap();
-
-    for _byte_num in 0..FS_SIZE {
-        img_file.write_all(&[2]).unwrap();
+    aw! {
+        async {
+            mkfs(&mut dev).await;
+        }
     }
+
+    let disk_img_path = current_dir.join("../disk.img");
+    fs::write(disk_img_path, &buf).unwrap();
 }

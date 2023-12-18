@@ -11,6 +11,8 @@ use crate::disk::disk_response_task;
 use crate::kernel::get_hartid;
 use crate::time::sleep;
 
+use rrosfs::FsApi;
+
 // TODO: proper executor, etc
 // TODO: make scheduler only run this thread when at least one task is ready to be run?
 
@@ -159,5 +161,14 @@ async fn task2() {
         Ok(data) => println!("read! first byte = {:#x}", data[0]),
         Err(_) => println!("read error"),
     }
-    println!("task 2 done");
+    println!("task 2 read test done, initing fs");
+
+    let mut disk = crate::disk::fs::OsDisk::get();
+    let mut fs = crate::disk::fs::get_fs(&mut disk).await.unwrap();
+
+    // FIXME: this doesn't work, for some reason, gets stuck
+    // let st = fs.stat(&rrosfs::Path::parse("/").unwrap()).await;
+    // println!("task 2 - fs root stat {:?}", st);
+
+    println!("task 2 - fs init done");
 }

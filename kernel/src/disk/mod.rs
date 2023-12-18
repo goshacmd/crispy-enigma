@@ -4,6 +4,6 @@ use crate::spinlock::Spinlock;
 
 mod bare_disk;
 pub mod buffer_cache;
-mod fs;
+pub mod fs;
 
 pub use bare_disk::*;
