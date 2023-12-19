@@ -13,6 +13,9 @@ pub enum AllocationError {
     NoMoreMemory,
 }
 
+// TODO: should i use a bitmap to mark pages as allocated instead of a linked list allocator, maybe?
+//       downside: uses memory for its recordkeeping & slower free page lookups
+
 /// Allocates 4K pages in the provided heap range, used by the kernel to service virtual memory and its other needs
 pub struct PhysicalPageAllocator {
     /// Range of physical memory that this allocator can exercise control over and give pages from

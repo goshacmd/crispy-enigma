@@ -29,6 +29,7 @@ impl BlockDevice for OsDisk {
                 unsafe {
                     core::ptr::copy_nonoverlapping(sector_box.as_ptr(), dest.0.as_mut_ptr(), 512)
                 };
+                drop(sector_box);
                 Ok(())
             }
             Err(_) => {

@@ -1,5 +1,5 @@
 use core::alloc::{GlobalAlloc, Layout};
-use core::mem::{align_of, size_of};
+use core::mem::size_of;
 use core::ptr;
 use core::slice;
 

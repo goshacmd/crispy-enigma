@@ -35,6 +35,11 @@ impl<T> Spinlock<T> {
     fn _release(&self) {
         self.raw_lock.release();
     }
+
+    // TODO: a better approach for this? anyway, meant to only be used in e.g. panic handlers
+    pub fn _dangerous_get(&self) -> &mut T {
+        unsafe { &mut *self.inner_data.get() }
+    }
 }
 unsafe impl<T> Sync for Spinlock<T> {}
 

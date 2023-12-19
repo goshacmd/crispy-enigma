@@ -1,10 +1,10 @@
-#![allow(non_snake_case)]
-
 /// QEMU virtual machine is the only one supported
 pub mod QemuVirtMachine {
     use crate::memory::{vm, PhysicalAddress, VirtualAddress};
 
+    // TODO: query actual number of harts, somehow?
     pub const HARTS: usize = 4;
+    // TODO: query actual RAM size, somehow?
     pub const RAM_SIZE: usize = 256 * 1024 * 1024; // 256mb
 
     pub const PLIC_UART0_ID: u32 = 10;
@@ -30,9 +30,11 @@ pub mod QemuVirtMachine {
 
     // each process maps its own kernel thread stack at this virtual address
     // only available inside user process address space
+    // TODO: make stack go downward from here (would also allow to grow it as needed?)
     pub const KERNEL_STACK_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x20_0000_0000);
 
     // per-hart worker threads inside kernel have their stacks starting at this address
+    // TODO: make stack go downward from here (would also allow to grow it as needed?)
     pub const WORKER_THREAD_STACK_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x10_0000_0000);
 
     #[inline]

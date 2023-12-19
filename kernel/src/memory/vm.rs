@@ -12,7 +12,7 @@ use core::{ptr, slice};
 use crate::exec::{context_switch::Trapframe, Process, ProcessId};
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
-    self, map_mmio_addr, map_physical_addr, HARTS, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
+    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
     WORKER_THREAD_STACK_VIRT_ADDR,
 };
 use crate::riscv::s_csr;
@@ -113,7 +113,9 @@ fn non_kernel_level2_indices() -> impl Iterator<Item = usize> {
 }
 
 const WORKER_STACK_GUARD_PAGES: usize = 1;
-const WORKER_STACK_PAGES: usize = 4;
+const WORKER_STACK_PAGES: usize = 40; // FIXME: really, this shouldn't need to be as large
+                                      // TODO: ^ panic when worker stack overflows. guard page is clearly not working?
+                                      // caused by the fact that s-mode trap handler saves registers on stack...
 
 pub struct KernelAddressSpace {
     address_space: AddressSpace,
@@ -193,7 +195,7 @@ impl KernelAddressSpace {
             let phys_block = phys::alloc_block(WORKER_STACK_PAGES)
                 .expect("vm: could not allocate worker stack pages");
             let base_vpn = WORKER_THREAD_STACK_VIRT_ADDR.vpn();
-            let vpn = base_vpn.offset_by((WORKER_STACK_PAGES + WORKER_STACK_GUARD_PAGES));
+            let vpn = base_vpn.offset_by(WORKER_STACK_GUARD_PAGES);
             address_space
                 .map_many_pages(
                     vpn,

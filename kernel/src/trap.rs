@@ -178,6 +178,8 @@ fn handle_device_interrupt() {
     }
 }
 
+// TODO: handle stack exceptions in s-mode (trap handler itself pushes to stack rn... so that won't work)
+
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
 extern "C" fn s_kernel_trap_handler() {

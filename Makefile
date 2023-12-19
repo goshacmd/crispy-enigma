@@ -11,3 +11,6 @@ run:
 	cargo build && make run_built
 # -gdb tcp::1234 -S
 # runner = "qemu-system-riscv64 -machine virt -cpu rv64 -smp 4 -m 128M -drive if=none,format=raw,file=hdd.dsk,id=foo -device virtio-blk-device,scsi=off,drive=foo -nographic -serial mon:stdio -bios none -device virtio-rng-device -device virtio-gpu-device -device virtio-net-device -device virtio-tablet-device -device virtio-keyboard-device -kernel "
+
+disasm:
+	llvm-objdump --demangle --disassemble-all target/riscv64gc-unknown-none-elf/debug/kernel

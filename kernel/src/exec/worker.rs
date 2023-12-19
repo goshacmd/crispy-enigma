@@ -156,6 +156,7 @@ async fn task2() {
     use crate::disk;
 
     println!("test read");
+
     let result = disk::read_block(disk::SectorId(1)).await;
     match result {
         Ok(data) => println!("read! first byte = {:#x}", data[0]),
@@ -165,10 +166,9 @@ async fn task2() {
 
     let mut disk = crate::disk::fs::OsDisk::get();
     let mut fs = crate::disk::fs::get_fs(&mut disk).await.unwrap();
-
-    // FIXME: this doesn't work, for some reason, gets stuck
-    // let st = fs.stat(&rrosfs::Path::parse("/").unwrap()).await;
-    // println!("task 2 - fs root stat {:?}", st);
-
     println!("task 2 - fs init done");
+
+    let path = rrosfs::Path::parse("/").unwrap();
+    let st = fs.stat(&path).await;
+    println!("task 2 - fs root stat {:?}", st);
 }
