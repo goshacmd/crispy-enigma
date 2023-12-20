@@ -16,28 +16,28 @@ use rrosfs::FsApi;
 // TODO: proper executor, etc
 // TODO: make scheduler only run this thread when at least one task is ready to be run?
 
-pub fn get_current_task_id() -> Option<TaskId> {
+pub fn get_current_worker_task_id() -> Option<WorkerTaskId> {
     // TODO:
     todo!("make it work, need to be able if worker thread is currently running");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TaskId(usize);
-fn get_next_task_id() -> TaskId {
+pub struct WorkerTaskId(usize);
+fn get_next_worker_task_id() -> WorkerTaskId {
     static NEXT_TID: AtomicUsize = AtomicUsize::new(1);
 
     let next = NEXT_TID.fetch_add(1, Ordering::SeqCst);
-    TaskId(next)
+    WorkerTaskId(next)
 }
 
-struct Task {
-    id: TaskId,
+struct WorkerTask {
+    id: WorkerTaskId,
     future: core::pin::Pin<Box<dyn Future<Output = ()>>>,
 }
-impl Task {
+impl WorkerTask {
     fn new(future: impl Future<Output = ()> + 'static) -> Self {
-        Task {
-            id: get_next_task_id(),
+        WorkerTask {
+            id: get_next_worker_task_id(),
             future: Box::pin(future),
         }
     }
@@ -47,13 +47,13 @@ impl Task {
     }
 }
 
-struct TaskWaker {
-    task_id: TaskId,
-    task_queue: Arc<ArrayQueue<TaskId>>,
+struct WorkerTaskWaker {
+    task_id: WorkerTaskId,
+    task_queue: Arc<ArrayQueue<WorkerTaskId>>,
 }
-impl TaskWaker {
-    fn new(task_id: TaskId, task_queue: Arc<ArrayQueue<TaskId>>) -> Waker {
-        Waker::from(Arc::new(TaskWaker {
+impl WorkerTaskWaker {
+    fn new(task_id: WorkerTaskId, task_queue: Arc<ArrayQueue<WorkerTaskId>>) -> Waker {
+        Waker::from(Arc::new(WorkerTaskWaker {
             task_id,
             task_queue,
         }))
@@ -65,7 +65,7 @@ impl TaskWaker {
             .expect("task queue is full, cannot wake");
     }
 }
-impl Wake for TaskWaker {
+impl Wake for WorkerTaskWaker {
     fn wake(self: Arc<Self>) {
         self.wake_task()
     }
@@ -79,9 +79,9 @@ impl Wake for TaskWaker {
 // TODO: wakers, etc
 const EXECUTOR_QUEUE_CAPCITY: usize = 100;
 struct Executor {
-    tasks: BTreeMap<TaskId, Task>,
-    task_queue: Arc<ArrayQueue<TaskId>>,
-    waker_cache: BTreeMap<TaskId, Waker>,
+    tasks: BTreeMap<WorkerTaskId, WorkerTask>,
+    task_queue: Arc<ArrayQueue<WorkerTaskId>>,
+    waker_cache: BTreeMap<WorkerTaskId, Waker>,
 }
 impl Executor {
     fn new() -> Self {
@@ -92,7 +92,7 @@ impl Executor {
         }
     }
 
-    fn spawn(&mut self, task: Task) {
+    fn spawn(&mut self, task: WorkerTask) {
         let task_id = task.id;
         if self.tasks.insert(task_id, task).is_some() {
             panic!("task with same ID already exists");
@@ -114,7 +114,7 @@ impl Executor {
             };
             let waker = waker_cache
                 .entry(task_id)
-                .or_insert_with(|| TaskWaker::new(task_id, task_queue.clone()));
+                .or_insert_with(|| WorkerTaskWaker::new(task_id, task_queue.clone()));
             let mut context = Context::from_waker(waker);
             match task.poll(&mut context) {
                 Poll::Ready(()) => {
@@ -137,9 +137,9 @@ pub fn worker_thread() -> ! {
     println!("worker on hart {}", get_hartid()); // FIXME
 
     let mut executor = Executor::new();
-    executor.spawn(Task::new(disk_response_task()));
-    executor.spawn(Task::new(task1()));
-    executor.spawn(Task::new(task2()));
+    executor.spawn(WorkerTask::new(disk_response_task()));
+    executor.spawn(WorkerTask::new(task1()));
+    executor.spawn(WorkerTask::new(task2()));
     executor.run();
 
     // never return
