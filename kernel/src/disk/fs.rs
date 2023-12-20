@@ -49,3 +49,5 @@ pub async fn get_fs<'a>(disk: &'a mut OsDisk) -> Result<impl FsApi + 'a, &'stati
     let fs = Fs::init(disk).await.map_err(|_| "fs init failed")?;
     Ok(fs)
 }
+
+// TODO: VFS struct to wrap filesystem(s), provide multi-mount points, etc - and expose that interface instead to outside this module

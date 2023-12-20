@@ -1,7 +1,4 @@
-use alloc::boxed::Box;
-use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicUsize, Ordering};
-use crossbeam::queue::ArrayQueue;
 
 use crate::disk::bare_disk;
 use crate::sleeplock::{RawSleeplock, Sleeplock, SleeplockGuard};

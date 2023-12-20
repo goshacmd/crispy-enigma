@@ -13,7 +13,7 @@ use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
 pub use hart_exec_state::{
-    current_thread, kernel_thread, process_kernel_thread, scheduler_thread, KernelThread,
+    current_thread, kernel_thread, process_kernel_thread, scheduler_thread,
     ProcessTrampolineKernelThread,
 };
 pub use process::{Process, ProcessId};

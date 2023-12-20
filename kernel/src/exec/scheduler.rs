@@ -23,6 +23,8 @@ pub enum ProcessCreationError {
     OutOfSlots,
 }
 
+// TODO: unify worker thread + user process representation for scheduling
+
 // TODO: process affinity to hart to boost performance?
 // TODO: priorities?
 // TODO: limit max number of processes

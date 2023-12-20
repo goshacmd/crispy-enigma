@@ -11,7 +11,6 @@ use crate::kernel_allocator;
 use crate::memory;
 use crate::platform::QemuVirtMachine;
 use crate::share::Global;
-use crate::spinlock::Spinlock;
 use crate::trap;
 
 // longer-run TODOs:
@@ -20,6 +19,8 @@ use crate::trap;
 //   integration/e2e
 // - audit/ensure that some struct's are never clone/copy (e.g. process, etc)
 // - stack unwinding/stack traces
+// - gdb? support
+// - specialized/visual debugger of QEMU OS state, time travel, and stuff
 
 // shorter term TODOs:
 // - heap memory allocator for kernel's own needs
