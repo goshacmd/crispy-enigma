@@ -4,7 +4,7 @@ use core::cell::{Cell, UnsafeCell};
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::kernel::get_hartid;
+use crate::arch::get_hartid;
 use crate::trap;
 
 pub struct Spinlock<T> {

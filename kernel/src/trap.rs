@@ -2,13 +2,14 @@
 
 use core::arch::global_asm;
 
+use crate::arch::get_hartid;
 use crate::device::plic;
 use crate::exec::context_switch::{
     restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
     user_to_supervisor_switch,
 };
 use crate::exec::{self, current_thread, process_kernel_thread, syscall::handle_syscall};
-use crate::kernel::{get_hartid, handle_uart0_interrupt, handle_virtio0_interrupt};
+use crate::kernel::{handle_uart0_interrupt, handle_virtio0_interrupt};
 use crate::platform::QemuVirtMachine;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},

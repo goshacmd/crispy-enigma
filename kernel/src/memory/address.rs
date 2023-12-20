@@ -2,7 +2,7 @@ use bit_field::BitField;
 use core::fmt::LowerHex;
 use core::ops::{Add, Sub};
 
-use super::PAGE_SIZE;
+use crate::arch::PAGE_SIZE;
 
 // TODO: find a way to share common functionality of virtual and physical addresses
 // TODO: audit methods exposed on each to make sure they make sense to expose (as in, don't encourage irresponsible use)

@@ -9,8 +9,9 @@
 use core::marker::PhantomData;
 use core::{ptr, slice};
 
+use crate::arch::PAGE_SIZE;
 use crate::exec::{context_switch::Trapframe, Process, ProcessId};
-use crate::memory::{phys, PhysicalAddress, VirtualAddress, PAGE_SIZE, PPN, VPN};
+use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
     WORKER_THREAD_STACK_VIRT_ADDR,

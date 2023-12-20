@@ -1,6 +1,6 @@
 use core::cell::OnceCell;
 
-use crate::kernel::get_hartid;
+use crate::arch::get_hartid;
 use crate::platform::QemuVirtMachine::HARTS;
 
 /// Global values that are initialized once and supposed to always be present

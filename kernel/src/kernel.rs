@@ -1,8 +1,8 @@
 //! Entry point of supervisor-mode kernel
 
-use core::arch::asm;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::arch;
 use crate::console;
 use crate::device::{plic, uart::Uart, virtio_blk::VirtIOBlk};
 use crate::disk;
@@ -35,14 +35,6 @@ use crate::trap;
 // - vm/page dealloc code structured so that when user process page table is destroyed, kernel page tables are never actually removed from memory
 //   ^ and especially not actual kernel pages
 
-/// Current hart ID. machine mode starter puts hartid into tp register, which this helper reads
-#[inline]
-pub fn get_hartid() -> u8 {
-    let hartid: u8;
-    unsafe { asm!("mv {0}, tp", out(reg) hartid) }
-    hartid
-}
-
 static UART_SINGLETON: Global<Uart> =
     Global::new("uart already initialized", "uart not initialized");
 
@@ -72,7 +64,7 @@ fn wait_for_main_hart_init_signal() {
 
 #[no_mangle]
 pub extern "C" fn kmain() -> ! {
-    let hartid = get_hartid();
+    let hartid = arch::get_hartid();
 
     if hartid == 0 {
         let uart = Uart::init(QemuVirtMachine::UART0);

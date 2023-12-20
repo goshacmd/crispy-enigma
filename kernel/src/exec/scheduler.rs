@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use core::ops::DerefMut;
 
-use crate::kernel::get_hartid;
+use crate::arch::get_hartid;
 use crate::memory::vm;
 use crate::spinlock::Spinlock;
 use crate::trap;

@@ -475,7 +475,7 @@ pub mod process_kernel_thread {
     use core::arch::asm;
     use core::sync::atomic::{fence, Ordering};
 
-    use crate::kernel::get_hartid;
+    use crate::arch::get_hartid;
     use crate::memory::VirtualAddress;
     use crate::riscv::s_csr;
     use crate::trap::{

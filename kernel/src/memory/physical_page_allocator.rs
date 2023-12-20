@@ -3,9 +3,9 @@
 use core::alloc::Layout;
 use core::slice;
 
-use super::PAGE_SIZE;
 use super::{PhysicalAddress, PPN};
 use crate::allocator::LinkedListAllocator;
+use crate::arch::PAGE_SIZE;
 use crate::spinlock::Spinlock;
 
 #[derive(Copy, Clone, Debug)]

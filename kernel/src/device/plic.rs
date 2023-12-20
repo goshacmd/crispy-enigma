@@ -4,7 +4,7 @@
 
 use bit_field::BitField;
 
-use crate::kernel::get_hartid;
+use crate::arch::get_hartid;
 use crate::memory::PhysicalAddress;
 use crate::platform::QemuVirtMachine::{resolve_mmio_addr, PLIC, PLIC_UART0_ID, PLIC_VIRTIO0_ID};
 

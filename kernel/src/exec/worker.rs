@@ -7,8 +7,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Poll, Waker};
 use crossbeam::queue::ArrayQueue;
 
+use crate::arch::get_hartid;
 use crate::disk::disk_response_task;
-use crate::kernel::get_hartid;
 use crate::time::sleep;
 
 use rrosfs::FsApi;

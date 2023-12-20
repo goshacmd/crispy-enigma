@@ -11,8 +11,9 @@ use core::ops::{Index, IndexMut};
 use core::ptr::NonNull;
 use core::sync::atomic::{fence, Ordering};
 
+use crate::arch::PAGE_SIZE;
 use crate::bitset::BitSet;
-use crate::memory::{phys, PhysicalAddress, PAGE_SIZE};
+use crate::memory::{phys, PhysicalAddress};
 
 use super::mmio::{
     map_field, MmioPtr, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable, WriteOnly,

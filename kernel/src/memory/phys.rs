@@ -1,6 +1,7 @@
 //! Kernel's physical memory allocator singleton and associated functions
 // TODO: heap allocator based on Allocator so that kernel can use the heap for its internal needs, too?
 
+use crate::arch::PAGE_SIZE;
 use crate::platform::QemuVirtMachine::{HEAP_END, HEAP_START};
 use crate::share::Global;
 
@@ -8,7 +9,6 @@ use super::address::PhysicalAddress;
 pub use super::physical_page_allocator::{
     AllocationError, PhysicalPage, PhysicalPageAllocator, PhysicalPageBlock,
 };
-use super::PAGE_SIZE;
 
 static PHYSICAL_PAGE_ALLOCATOR: Global<PhysicalPageAllocator> = Global::new(
     "page allocator already initialized",
