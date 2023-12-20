@@ -1,3 +1,5 @@
+#![feature(new_uninit)]
+
 use std::{env, fs};
 
 use rrosfs::{mkfs, InMemoryBlockDev};
@@ -8,8 +10,7 @@ macro_rules! aw {
     };
 }
 
-// FIXME: for some reason, setting this to >= 8Mb causes build to segfault with: signal: 11, SIGSEGV: invalid memory reference
-const DISK_SIZE: usize = 5 * 1024 * 1024;
+const DISK_SIZE: usize = 10 * 1024 * 1024;
 
 fn main() {
     let current_dir = env::current_dir().unwrap();
@@ -19,8 +20,9 @@ fn main() {
     println!("cargo:rustc-link-arg=-T{}", linker_script_path_str);
     println!("cargo:rerun-if-changed={}", linker_script_path_str);
 
-    let mut buf: [u8; DISK_SIZE] = [0; DISK_SIZE];
-    let mut dev = InMemoryBlockDev::new(&mut buf);
+    let buf = Box::<[u8; DISK_SIZE]>::new_zeroed();
+    let mut buf = unsafe { buf.assume_init() };
+    let mut dev = InMemoryBlockDev::new(&mut *buf);
 
     aw! {
         async {
@@ -29,5 +31,5 @@ fn main() {
     }
 
     let disk_img_path = current_dir.join("../disk.img");
-    fs::write(disk_img_path, &buf).unwrap();
+    fs::write(disk_img_path, &*buf).unwrap();
 }

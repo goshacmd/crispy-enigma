@@ -42,7 +42,7 @@ impl<T: Sync> HartLocal<T> {
         &self.values[get_hartid() as usize]
     }
 }
-// TODO: make this more flexible wrt `HARTS`/repetition
+// TODO: make this more flexible wrt `HARTS`/repetition/dynamically queried number of harts
 macro_rules! hart_local {
     (static ref $N:ident : $T:ty = $e:expr;) => {
         static $N: $crate::share::HartLocal<$T> = $crate::share::HartLocal {

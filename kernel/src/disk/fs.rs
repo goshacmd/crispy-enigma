@@ -11,7 +11,7 @@ impl OsDisk {
         // FIXME: avoid hardcoding this! read from disc driver instead
         // and make OsDisk a singleton
         OsDisk {
-            size: 5 * 1024 * 1024,
+            size: 10 * 1024 * 1024,
         }
     }
 }

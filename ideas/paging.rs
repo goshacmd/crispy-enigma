@@ -204,7 +204,6 @@ impl PageTable {
     }
 
     /// Get an iterator over valid entries of the page table
-    // FIXME: drop the `static` lifetime specifier
     pub fn valid_entries_iter_mut<'a>(&'a mut self) -> impl Iterator<Item = PageTableEntry> + 'a {
         self.iter().filter(|entry| entry.valid())
     }
