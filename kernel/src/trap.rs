@@ -180,6 +180,10 @@ fn handle_device_interrupt() {
 }
 
 // TODO: handle stack exceptions in s-mode (trap handler itself pushes to stack rn... so that won't work)
+//       a better idea to handle that would for kernel processes (other than scheduler):
+//       1) save registers to trap frame, not stack + 2) use separate stack (per hart?) for interrupt handler
+//       and for that, trapframe page needs to be an array of pointers to trapframe, indexed by hartid; not the trapframe struct itself
+//       since kernel threads (and in the future, user process threads) share the same address space
 
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]

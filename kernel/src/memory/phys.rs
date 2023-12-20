@@ -78,14 +78,14 @@ pub fn print_debug_info() {
     let page_size = PAGE_SIZE;
 
     println!(
-    "\nkmem stats:\nphysical memory {:#x} -> {:#x}\nallocated: {:>6} pages  ({:>10} bytes)\navailable: {:>6} pages  ({:>10} bytes)\ntotal:     {:>6} pages  ({:>10} bytes)\n",
-    stats.phys_start,
-    stats.phys_end,
-    stats.allocated_pages,
-    stats.allocated_pages * page_size,
-    available_pages,
-    available_pages * page_size,
-    stats.num_pages,
-    stats.num_pages * page_size,
-);
+        "\nkmem stats:\nphysical memory {:#x} -> {:#x}\nallocated: {:>6} pages  ({:>10} bytes)\navailable: {:>6} pages  ({:>10} bytes)\ntotal:     {:>6} pages  ({:>10} bytes)\n",
+        stats.phys_start,
+        stats.phys_end,
+        stats.allocated_pages,
+        stats.allocated_pages * page_size,
+        available_pages,
+        available_pages * page_size,
+        stats.num_pages,
+        stats.num_pages * page_size,
+    );
 }
