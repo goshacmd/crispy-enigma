@@ -1,5 +1,5 @@
 use crate::allocator::{LinkedListAllocator, LockedHeapAllocator};
-use crate::memory::phys::{alloc_block, PhysicalPageBlock};
+use crate::memory::phys::alloc_block;
 
 #[global_allocator]
 static mut ALLOCATOR: LockedHeapAllocator<LinkedListAllocator> =

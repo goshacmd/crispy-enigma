@@ -237,6 +237,7 @@ enum ExecutingThread {
     Running(*mut KernelThread),
 }
 
+// TODO: unify kernel thread & user process representation here under smth like "task" concept
 #[derive(Clone, Copy, Debug)]
 enum CurrentExecutionState {
     /// no process or thread is currently running on the hart - which means the main (scheduler) thread is currently active
@@ -271,7 +272,7 @@ unsafe impl Sync for CurrentExecutionState {}
 pub mod current_thread {
     use super::{
         get_current_hart_exec_state, CurrentExecutionState, ExecutingProcess, ExecutingThread,
-        KernelThread, ThreadInterruptsStatus, ThreadLocal,
+        ThreadInterruptsStatus, ThreadLocal,
     };
 
     // 'static within current thread's execution context, since it exists as long as the thread dose

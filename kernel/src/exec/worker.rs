@@ -17,6 +17,7 @@ use rrosfs::FsApi;
 // TODO: make scheduler only run this thread when at least one task is ready to be run?
 
 pub fn get_current_task_id() -> Option<TaskId> {
+    // TODO:
     todo!("make it work, need to be able if worker thread is currently running");
 }
 
