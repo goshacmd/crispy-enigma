@@ -24,9 +24,9 @@ pub mod QemuVirtMachine {
     const MMIO_VIRT_OFFSET: usize = MAX_VIRT_ADDR - KERNEL_START.as_usize();
     // the rest of physical memory (kernel code, data, stack, as well as the heap portion) are mapped 1:1
 
-    // trapframe page is placed at a fixed address for user<->kernel thread context switch
+    // trapframe pointer page is placed at a fixed address for user<->kernel thread context switch
     // only available inside user process address space
-    pub const TRAPFRAME_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x30_0000_0000);
+    pub const TRAPFRAME_PTR_VIRT_ADDR: VirtualAddress = VirtualAddress::new(0x30_0000_0000);
 
     // each process maps its own kernel thread stack at this virtual address
     // only available inside user process address space

@@ -13,7 +13,7 @@ use crate::arch::PAGE_SIZE;
 use crate::exec::{context_switch::Trapframe, Process, ProcessId};
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
-    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_VIRT_ADDR,
+    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_PTR_VIRT_ADDR,
     WORKER_THREAD_STACK_VIRT_ADDR,
 };
 use crate::riscv::s_csr;
@@ -417,7 +417,7 @@ pub struct ProcessVirtualMemory {
     code_segment: MemorySegment,
     stack_segment: MemorySegment,
     kernel_stack_segment: MemorySegment,
-    trapframe: *mut Trapframe,
+    trapframe_ptr_segment: MemorySegment,
 }
 impl ProcessVirtualMemory {
     /// Initializes the address space for a process by:
@@ -479,14 +479,18 @@ impl ProcessVirtualMemory {
             pages: STACK_SIZE_IN_PAGES,
         };
 
-        // trapframe
-        let trapframe_phys_page = address_space
+        // trapframe pointer page
+        address_space
             .create_page(
-                TRAPFRAME_VIRT_ADDR.vpn(),
+                TRAPFRAME_PTR_VIRT_ADDR.vpn(),
                 Permissions::ReadWrite,
                 AccessControl::SupervisorOnly,
             )
             .ok()?;
+        let trapframe_ptr_segment = MemorySegment {
+            start_vpn: TRAPFRAME_PTR_VIRT_ADDR.vpn(),
+            pages: 1,
+        };
 
         // kernel thread stack
         for kernel_stack_guard_pg_idx in 0..STACK_GUARD_PAGES {
@@ -520,17 +524,19 @@ impl ProcessVirtualMemory {
             code_segment,
             stack_segment,
             kernel_stack_segment,
-            trapframe: trapframe_phys_page.as_byte_ptr_mut().cast::<Trapframe>(),
+            trapframe_ptr_segment,
         };
-
-        // init trapframe
-        let trapframe = memory.trapframe_ptr();
-        unsafe {
-            (*trapframe).pc = memory.code_start_virt_addr().as_usize();
-            (*trapframe).sp = memory.stack_start_virt_addr().as_usize();
-        }
-
         Some(memory)
+    }
+
+    #[inline]
+    pub fn set_trapframe_ptr(&mut self, trapframe_ptr: *mut Trapframe) {
+        let ptr_virt_addr = self.trapframe_ptr_segment.start_virt_addr();
+        let ptr_phys_addr = self.address_space.virt_to_phys_addr(ptr_virt_addr).unwrap();
+        let ptr = ptr_phys_addr.as_byte_ptr_mut().cast::<*mut Trapframe>();
+        unsafe {
+            *ptr = trapframe_ptr;
+        }
     }
 
     #[inline]
@@ -553,11 +559,6 @@ impl ProcessVirtualMemory {
     #[inline]
     pub fn kernel_stack_start_virt_addr(&self) -> VirtualAddress {
         self.kernel_stack_segment.end_virt_addr()
-    }
-
-    #[inline]
-    pub fn trapframe_ptr(&self) -> *mut Trapframe {
-        self.trapframe
     }
 }
 

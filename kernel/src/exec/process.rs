@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::memory::{vm, PhysicalAddress, PPN};
@@ -50,12 +51,13 @@ pub struct Process {
     pub pid: ProcessId,
     pub status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
+    trapframe: Box<Trapframe>,
     kernel_trampoline_thread: ProcessTrampolineKernelThread,
 }
 impl Process {
     #[inline]
     pub fn trapframe_ptr(&self) -> *mut Trapframe {
-        self.memory.trapframe_ptr()
+        self.trapframe.as_ref() as *const _ as *mut _
     }
 
     #[inline]
@@ -86,8 +88,14 @@ impl Drop for Process {
 pub fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process {
     let program_code_buf = vm::PhysicalBuf::from_start_addr_and_len(program_addr, program_size);
     let program = vm::Program::new(program_code_buf);
-    let memory = vm::ProcessVirtualMemory::new_with_program(program)
+    let mut memory = vm::ProcessVirtualMemory::new_with_program(program)
         .expect("could not allocate memory for the process");
+
+    let mut trapframe = Box::new(Trapframe::empty_with_pc_and_sp(
+        memory.code_start_virt_addr().as_usize(),
+        memory.stack_start_virt_addr().as_usize(),
+    ));
+    memory.set_trapframe_ptr(trapframe.as_mut() as *mut _);
 
     let kernel_trampoline_thread =
         ProcessTrampolineKernelThread::new(memory.kernel_stack_start_virt_addr());
@@ -96,6 +104,7 @@ pub fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Pro
         pid: get_next_pid(),
         status: ProcessStatus::Runnable,
         memory,
+        trapframe,
         kernel_trampoline_thread,
     }
 }
