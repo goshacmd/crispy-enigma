@@ -1,6 +1,7 @@
 //! Supervisor mode trap handling
 
 use core::arch::global_asm;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::arch::get_hartid;
 use crate::device::plic;
@@ -15,6 +16,7 @@ use crate::riscv::{
     m_csr::{TrapMode, Tvec},
     s_csr::{self, STrap},
 };
+use crate::share::hart_local;
 use crate::time::record_tick_in_interrupt;
 
 pub fn init() {}
@@ -80,24 +82,45 @@ where
     ret
 }
 
+hart_local! {
+    static ref IS_IN_INTERRUPT_HANDLER: AtomicBool = AtomicBool::new(false);
+}
+
+#[inline]
+fn is_in_interrupt_handler() -> bool {
+    IS_IN_INTERRUPT_HANDLER.get().load(Ordering::Acquire)
+}
+
+#[inline]
+fn mark_interrupt_handler_entry() {
+    IS_IN_INTERRUPT_HANDLER.get().store(true, Ordering::Release);
+}
+
+#[inline]
+fn mark_interrupt_handler_exit() {
+    IS_IN_INTERRUPT_HANDLER
+        .get()
+        .store(false, Ordering::Release);
+}
+
 /// Preempts interrupts until it's dropped.
 /// Aware of whether it was created in an interrupt handler or not so that the matching unpause is not performed if the pause was not actually performed
 /// (as is the case inside interrupt handlers - we don't want to accidentally enable interrupts while inside an interrupt handler)
 pub struct InterruptPauseGuard {
-    is_in_interrupt_handler: bool,
+    created_while_in_interrupt_handler: bool,
 }
 // TODO: ideally should disallow automatic `Drop` so that unpause is always done manually
 impl InterruptPauseGuard {
     fn new() -> Self {
-        let is_in_interrupt_handler = current_thread::is_in_interrupt_handler();
+        let created_while_in_interrupt_handler = is_in_interrupt_handler();
         InterruptPauseGuard {
-            is_in_interrupt_handler,
+            created_while_in_interrupt_handler,
         }
     }
 }
 impl Drop for InterruptPauseGuard {
     fn drop(&mut self) {
-        if self.is_in_interrupt_handler {
+        if self.created_while_in_interrupt_handler {
             return;
         } else {
             _unpause_interrupts();
@@ -114,7 +137,7 @@ impl Drop for InterruptPauseGuard {
 pub fn pause_interrupts() -> InterruptPauseGuard {
     let guard = InterruptPauseGuard::new();
 
-    if current_thread::is_in_interrupt_handler() {
+    if guard.created_while_in_interrupt_handler {
         return guard;
     } else {
         _pause_interrupts();
@@ -188,7 +211,7 @@ fn handle_device_interrupt() {
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
 extern "C" fn s_kernel_trap_handler() {
-    current_thread::mark_interrupt_handler_entry();
+    mark_interrupt_handler_entry();
 
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
@@ -203,9 +226,9 @@ extern "C" fn s_kernel_trap_handler() {
                 handle_clock_interrupt();
 
                 if current_thread::is_running_kernel_thread() {
-                    current_thread::mark_interrupt_handler_exit();
+                    mark_interrupt_handler_exit();
                     exec::yield_kernel_thread_to_scheduler();
-                    current_thread::mark_interrupt_handler_entry();
+                    mark_interrupt_handler_entry();
                 }
 
                 // TODO: decide if we want to give up CPU now, but only if there is a currently-running user process
@@ -223,7 +246,7 @@ extern "C" fn s_kernel_trap_handler() {
         }
     }
 
-    current_thread::mark_interrupt_handler_exit();
+    mark_interrupt_handler_exit();
 
     // yield may have caused some traps to occur, restore sepc and sstatus
     s_csr::set_sepc(sepc);
@@ -235,7 +258,7 @@ extern "C" fn s_kernel_trap_handler() {
 /// This runs on the user process's kernel thread, as opposed to the main hart's thread
 #[no_mangle]
 unsafe extern "C" fn s_user_trap_handler() -> ! {
-    current_thread::mark_interrupt_handler_entry();
+    mark_interrupt_handler_entry();
     // Now that we're in the kernel, switch to kernel interrupt handler
     activate_kernel_interrupt_handler();
 
@@ -253,9 +276,9 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
                 handle_clock_interrupt();
 
                 // TODO: decide if we want to give up CPU now
-                current_thread::mark_interrupt_handler_exit();
+                mark_interrupt_handler_exit();
                 exec::yield_process_to_scheduler();
-                current_thread::mark_interrupt_handler_entry();
+                mark_interrupt_handler_entry();
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),
@@ -275,7 +298,7 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
         },
     }
 
-    current_thread::mark_interrupt_handler_exit();
+    mark_interrupt_handler_exit();
 
     // go back to user program
     process_kernel_thread::switch_to_user_mode();
