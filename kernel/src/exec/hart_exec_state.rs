@@ -326,7 +326,7 @@ pub mod scheduler_thread {
 
     fn with_process<F>(process_ptr: *mut Process, f: F) -> ProcessPollResult
     where
-        F: Fn() -> (),
+        F: FnOnce() -> (),
     {
         let exec_state = get_current_hart_exec_state();
         exec_state.put_process(process_ptr);
@@ -338,6 +338,18 @@ pub mod scheduler_thread {
         let poll_result = exec_state.pop_process();
         vm::activate_kernel_page_table();
         poll_result
+    }
+
+    fn with_kernel_thread<F>(kernel_thread_ptr: *mut KernelThread, f: F)
+    where
+        F: FnOnce() -> (),
+    {
+        let hart_exec = get_current_hart_exec_state();
+        hart_exec.put_kernel_thread(kernel_thread_ptr);
+
+        f();
+
+        hart_exec.pop_kernel_thread();
     }
 
     pub fn run_process_for_timeslice(process_ptr: *mut Process) -> ProcessPollResult {
@@ -366,14 +378,9 @@ pub mod scheduler_thread {
             }
         });
 
-        let hart_exec = get_current_hart_exec_state();
-        hart_exec.put_kernel_thread(kernel_thread_ptr);
-
-        unsafe {
-            switch_to_kernel_thread();
-        }
-
-        hart_exec.pop_kernel_thread();
+        with_kernel_thread(kernel_thread_ptr, || {
+            unsafe { switch_to_kernel_thread() };
+        })
     }
 }
 
