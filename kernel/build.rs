@@ -14,7 +14,7 @@ const DISK_SIZE: usize = 10 * 1024 * 1024;
 
 fn main() {
     let current_dir = env::current_dir().unwrap();
-    let linker_script_path = current_dir.join("src/virt.lds");
+    let linker_script_path = current_dir.join("src/arch/virt.lds");
     let linker_script_path_str = linker_script_path.to_str().unwrap();
 
     println!("cargo:rustc-link-arg=-T{}", linker_script_path_str);

@@ -37,7 +37,6 @@ mod disk;
 mod exec;
 mod kernel;
 mod kernel_allocator;
-mod machine_entry;
 mod memory;
 mod platform;
 mod program_loader;

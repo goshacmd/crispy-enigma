@@ -51,3 +51,4 @@ pub async fn get_fs<'a>(disk: &'a mut OsDisk) -> Result<impl FsApi + 'a, &'stati
 }
 
 // TODO: VFS struct to wrap filesystem(s), provide multi-mount points, etc - and expose that interface instead to outside this module
+// TODO: fs api's should be lower-level

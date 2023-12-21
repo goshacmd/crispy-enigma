@@ -2,13 +2,11 @@
 
 use core::arch::{asm, global_asm};
 
-use crate::{
-    kernel,
-    memory::PhysicalAddress,
-    platform::QemuVirtMachine,
-    riscv::m_csr::{self, TrapMode, Tvec},
-    riscv::{mret, s_csr},
+use crate::riscv::{
+    m_csr::{self, TrapMode, Tvec},
+    mret, s_csr,
 };
+use crate::{kernel, memory::PhysicalAddress, platform::QemuVirtMachine};
 
 global_asm!(
     "
@@ -97,6 +95,8 @@ extern "C" fn _machine_start() -> ! {
 
     loop {}
 }
+
+pub const TICKS_PER_SEC: usize = 10;
 
 /// Scratch area 5 slots per hart for machine timer interrupts
 static mut TIMER_SCRATCH: [[u64; 5]; QemuVirtMachine::HARTS] =

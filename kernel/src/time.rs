@@ -3,6 +3,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Poll};
 use futures_util::task::AtomicWaker;
 
+use crate::arch::machine_entry::TICKS_PER_SEC;
+
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ticks(usize);
@@ -14,7 +16,6 @@ impl Time {
     }
 }
 
-const TICKS_PER_SEC: usize = 10;
 fn secs_between_ticks(later: Ticks, earlier: Ticks) -> usize {
     (later.0 - earlier.0) / TICKS_PER_SEC
 }
