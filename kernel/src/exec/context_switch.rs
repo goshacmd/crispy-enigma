@@ -296,9 +296,8 @@ macro_rules! restore_registers_from_stack {
 macro_rules! load_trapframe_addr_into_a0 {
     () => {
         // FIXME: use platform constant, somehow (procedural macro, maybe?)
-        // this number is 0x30_0000_0000 in decimal
         r#"
-            li a0, 206158430208 // pointer to trapframe
+            li a0, 0x3000000000 // pointer to trapframe
             ld a0, 0(a0) // load trapframe addr from pointer
         "#
     };

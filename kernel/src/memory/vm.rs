@@ -418,6 +418,7 @@ pub struct ProcessVirtualMemory {
     stack_segment: MemorySegment,
     kernel_stack_segment: MemorySegment,
     trapframe_ptr_segment: MemorySegment,
+    trapframe_ptr: PhantomData<*mut Trapframe>,
 }
 impl ProcessVirtualMemory {
     /// Initializes the address space for a process by:
@@ -525,10 +526,12 @@ impl ProcessVirtualMemory {
             stack_segment,
             kernel_stack_segment,
             trapframe_ptr_segment,
+            trapframe_ptr: PhantomData,
         };
         Some(memory)
     }
 
+    // TODO: model ownership of trapframe ptr in some better way
     #[inline]
     pub fn set_trapframe_ptr(&mut self, trapframe_ptr: *mut Trapframe) {
         let ptr_virt_addr = self.trapframe_ptr_segment.start_virt_addr();

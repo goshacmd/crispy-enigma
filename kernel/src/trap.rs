@@ -353,3 +353,12 @@ fn addr_of_asm_kernel_interrupt_handler() -> u64 {
 fn addr_of_asm_user_interrupt_handler() -> u64 {
     _supervisor_user_interrupt_handler as *const u64 as u64
 }
+
+// TODO: proc macros for  to use like:
+//
+// #[stack_trap_handler]
+// fn ... {}
+// + generates addr_of_ and activate_ fns
+//
+// #[trapframe_trap_handler]
+// fn ... {}
