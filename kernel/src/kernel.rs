@@ -1,6 +1,7 @@
 //! Entry point of supervisor-mode kernel
 
 use core::sync::atomic::{AtomicBool, Ordering};
+use fdt::Fdt;
 
 use crate::console;
 use crate::device::{plic, uart::Uart, virtio_blk::VirtIOBlk};
@@ -61,7 +62,23 @@ fn wait_for_main_hart_init_signal() {
     while !MAIN_HART_INITIALIZED.load(Ordering::SeqCst) {}
 }
 
-fn boot_hart_init(hartid: u8) {
+// TODO: move into `platform` module or a new/separate `device_tree` module or smth
+static mut FDT: Option<(*const u8, Fdt<'static>)> = None;
+fn set_fdt(fdt_ptr: *const u8, fdt: Fdt<'static>) {
+    unsafe {
+        FDT = Some((fdt_ptr, fdt));
+    }
+}
+pub fn get_fdt() -> &'static Fdt<'static> {
+    unsafe { &FDT.as_ref().unwrap().1 }
+}
+pub fn get_fdt_addr_and_sizd() -> (*const u8, usize) {
+    let addr = unsafe { FDT.as_ref().unwrap().0 };
+    let size = get_fdt().total_size();
+    (addr, size)
+}
+
+fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     let uart = Uart::init(QemuVirtMachine::UART0);
     UART_SINGLETON.init(uart);
 
@@ -79,6 +96,20 @@ fn boot_hart_init(hartid: u8) {
 
     kernel_allocator::init();
     println!("  kernel heap initialized");
+
+    // TODO: refactor fdt interfacing; also save the fdt for later use
+    set_fdt(fdt_ptr, unsafe { fdt::Fdt::from_ptr(fdt_ptr) }.unwrap());
+    let fdt = get_fdt();
+    let cpu_count = fdt.cpus().count();
+    let mem_size = crate::platform::QemuVirtMachine::ram_size();
+    println!(
+        "  fdt: found {} cpus, total RAM {} mb",
+        cpu_count,
+        mem_size / 1024 / 1024
+    );
+    println!("  FDT initialized");
+
+    // TODO: use FDT to initialize devices instead of harcoding addresses, etc
 
     memory::vm::init();
     memory::vm::init_hart();
@@ -122,13 +153,14 @@ fn post_boot_hart(hartid: u8) -> ! {
 }
 
 #[no_mangle]
-pub extern "C" fn kmain(hartid: u64, fdt: *const u8) -> ! {
+pub extern "C" fn kmain(hartid: u64, fdt_ptr: *const u8) -> ! {
     // TODO: read fdt, use that for initializing devices
 
     let hartid = hartid as u8;
 
     if hartid == 0 {
-        boot_hart_init(hartid);
+        boot_hart_init(hartid, fdt_ptr);
+        loop {}
         main_hart_signal_init_done();
     } else {
         wait_for_main_hart_init_signal();

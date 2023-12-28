@@ -26,6 +26,7 @@ tokio-test = "*"
 [dependencies]
 bit_field = "0.10"
 rrosfs = { path = "../../rrosfs" }
+fdt = "0.1"
 
 [dependencies.num-traits]
 version = "0.2"

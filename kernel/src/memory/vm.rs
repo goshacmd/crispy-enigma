@@ -11,6 +11,7 @@ use core::{ptr, slice};
 
 use crate::arch::PAGE_SIZE;
 use crate::exec::{context_switch::Trapframe, Process, ProcessId};
+use crate::kernel::get_fdt_addr_and_sizd;
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_PTR_VIRT_ADDR,
@@ -184,6 +185,20 @@ impl KernelAddressSpace {
                 AccessControl::SupervisorOnly,
             )
             .expect("vm: could not map rest of physical memory region for the kernel");
+
+        // - device tree
+        let (fdt_ptr, fdt_size) = get_fdt_addr_and_sizd();
+        let fdt_start_addr = PhysicalAddress::new(fdt_ptr as usize);
+        let fdt_pages = divide_and_round_up(fdt_size, PAGE_SIZE);
+        address_space
+            .map_many_pages(
+                map_physical_addr(fdt_start_addr).vpn(),
+                fdt_start_addr.ppn(),
+                fdt_pages,
+                Permissions::ReadOnly,
+                AccessControl::SupervisorOnly,
+            )
+            .expect("vm: could not map FDT for the kernel");
 
         // TODO: other mappings? (other devices, kernel stack for each process, etc)
 
@@ -570,6 +585,12 @@ fn pages_between(from: PhysicalAddress, to: PhysicalAddress) -> usize {
         panic!("vm: cannot compute page size difference between unaligned addresses");
     }
     (to - from) / PAGE_SIZE
+}
+
+fn divide_and_round_up(what: usize, by_what: usize) -> usize {
+    let whole = what / by_what;
+    let rem = what % by_what;
+    whole + if rem == 0 { 0 } else { 1 }
 }
 
 // TODO: better utils for iterating over indices of different levels given a range of VPNs

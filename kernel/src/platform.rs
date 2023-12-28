@@ -4,8 +4,6 @@ pub mod QemuVirtMachine {
 
     // TODO: query actual number of harts, somehow?
     pub const HARTS: usize = 4;
-    // TODO: query actual RAM size, somehow?
-    pub const RAM_SIZE: usize = 256 * 1024 * 1024; // 256mb
 
     pub const PLIC_UART0_ID: u32 = 10;
     pub const PLIC_VIRTIO0_ID: u32 = 1;
@@ -63,6 +61,16 @@ pub mod QemuVirtMachine {
     /// Non-MMIO addresses are currently identity-mapped, but it does not hurt to have this for more flexibility in the future
     pub fn map_physical_addr(phys_addr: PhysicalAddress) -> VirtualAddress {
         VirtualAddress::new(phys_addr.as_usize())
+    }
+
+    pub fn ram_size() -> usize {
+        crate::kernel::get_fdt()
+            .memory()
+            .regions()
+            .nth(0)
+            .unwrap()
+            .size
+            .unwrap()
     }
 
     pub fn TEXT_END() -> PhysicalAddress {
