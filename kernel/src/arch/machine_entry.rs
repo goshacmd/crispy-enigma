@@ -31,6 +31,7 @@ _entry:
     mul a0, a0, t1
     add sp, sp, a0 // final sp = _stack_start + ((1 + hartid) * _hart_stack_size), since sp decreases when pushing
     add s0, sp, zero // set frame pointer
+    csrr a0, mhartid // restore a0=hartid
 
     call _machine_start
 _spin:
@@ -60,7 +61,7 @@ _HEAP_END: .dword _heap_end
 );
 
 #[no_mangle]
-extern "C" fn _machine_start() -> ! {
+extern "C" fn _machine_start(hartid: u64, fdt: *const u8) -> ! {
     unsafe {
         // set machine previous privilege mode to supervisor, for mret to know which mode to return to
         m_csr::set_mstatus(m_csr::mstatus().set_mpp(m_csr::MPP::Supervisor));
@@ -89,6 +90,12 @@ extern "C" fn _machine_start() -> ! {
         asm!("add tp, zero, {hartid}", hartid = in(reg) hartid);
 
         set_up_timer_interrupts();
+
+        // set arg0=hartid, arg1=fdt ptr so that `kmain` can read that
+        asm!("
+            move a0, {hartid}
+            move a1, {fdt}
+        ", hartid = in(reg) hartid, fdt = in(reg) fdt);
 
         mret();
     }

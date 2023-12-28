@@ -2,7 +2,6 @@
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::arch;
 use crate::console;
 use crate::device::{plic, uart::Uart, virtio_blk::VirtIOBlk};
 use crate::disk;
@@ -123,14 +122,16 @@ fn post_boot_hart(hartid: u8) -> ! {
 }
 
 #[no_mangle]
-pub extern "C" fn kmain() -> ! {
-    let hartid = arch::get_hartid();
+pub extern "C" fn kmain(hartid: u64, fdt: *const u8) -> ! {
+    // TODO: read fdt, use that for initializing devices
+
+    let hartid = hartid as u8;
 
     if hartid == 0 {
         boot_hart_init(hartid);
+        main_hart_signal_init_done();
     } else {
         wait_for_main_hart_init_signal();
-
         non_boot_hart_init(hartid);
     }
 
