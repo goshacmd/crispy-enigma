@@ -3,6 +3,10 @@
 
 // See also https://osblog.stephenmarz.com/ch2.html
 
+// TODO: extract a SerialPort/ComPort interface?
+//       see: https://wiki.osdev.org/Serial_Ports
+//       see also: https://github.com/emk/toyos-rs/blob/master/src/arch/x86_64/serial.rs
+
 use bit_field::BitField;
 
 use crate::console;

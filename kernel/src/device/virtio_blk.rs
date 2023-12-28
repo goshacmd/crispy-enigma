@@ -19,6 +19,8 @@ use super::mmio::{
     map_field, MmioPtr, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable, WriteOnly,
 };
 
+// TODO: write support
+
 // TODO: sleeplock?
 
 pub const SECTOR_SIZE: usize = 512;

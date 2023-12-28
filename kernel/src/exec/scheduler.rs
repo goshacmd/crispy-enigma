@@ -89,7 +89,7 @@ impl RoundRobinScheduler {
             trap::interrupts_on();
 
             // FIXME: RUST WEIRD: if i log `trap::interrupts_enabled()` here, it will be false
-            // but if I use innline assembly to read `sstatus` directly, then it will be correct
+            // but if I use inline assembly to read `sstatus` directly, then it will be correct
             // println!("ie {:?}", trap::interrupts_enabled());
 
             if let Some((pid, boxed_process)) = self.pop() {

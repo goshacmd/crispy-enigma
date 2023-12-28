@@ -62,10 +62,12 @@ pub fn interrupts_enabled() -> bool {
     s_csr::sstatus().sie()
 }
 
+#[inline]
 /// Enables device interrupts
 pub fn interrupts_on() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(true));
 }
+#[inline]
 /// Disables device interrupts
 pub fn interrupts_off() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
