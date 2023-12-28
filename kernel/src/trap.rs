@@ -11,6 +11,7 @@ use crate::exec::context_switch::{
 };
 use crate::exec::{self, current_thread, process_kernel_thread, syscall::handle_syscall};
 use crate::kernel::{handle_uart0_interrupt, handle_virtio0_interrupt};
+use crate::panic::has_panicked;
 use crate::platform::QemuVirtMachine;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},
@@ -202,6 +203,17 @@ fn handle_device_interrupt() {
     }
 }
 
+// call from harts other than the one that panicked
+fn stop_hart_on_panic() -> ! {
+    loop {}
+}
+
+fn stop_hart_if_panicked() {
+    if has_panicked() {
+        stop_hart_on_panic()
+    }
+}
+
 // TODO: handle stack exceptions in s-mode (trap handler itself pushes to stack rn... so that won't work)
 //       a better idea to handle that would for kernel processes (other than scheduler):
 //       1) save registers to trap frame, not stack + 2) use separate stack (per hart?) for interrupt handler
@@ -212,6 +224,8 @@ fn handle_device_interrupt() {
 #[no_mangle]
 extern "C" fn s_kernel_trap_handler() {
     mark_interrupt_handler_entry();
+
+    stop_hart_if_panicked();
 
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
@@ -261,6 +275,8 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
     mark_interrupt_handler_entry();
     // Now that we're in the kernel, switch to kernel interrupt handler
     activate_kernel_interrupt_handler();
+
+    stop_hart_if_panicked();
 
     let proc = process_kernel_thread::get_current_process_ptr();
     // Save user program counter
