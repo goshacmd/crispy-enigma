@@ -25,7 +25,7 @@ use crate::trap;
 // shorter term TODOs:
 // - heap memory allocator for kernel's own needs
 // - grow kernel's stack if needed?
-// - guard pages to detect kernel's own stack overflow
+// - guard pages to detect kernel's own stack overflow (needs trap handler changes as well)
 // - fix clippy warns
 // - per-hart worker threads (+ async task executor)
 // - panic on any hart should panic the entire OS
@@ -62,65 +62,77 @@ fn wait_for_main_hart_init_signal() {
     while !MAIN_HART_INITIALIZED.load(Ordering::SeqCst) {}
 }
 
+fn boot_hart_init(hartid: u8) {
+    let uart = Uart::init(QemuVirtMachine::UART0);
+    UART_SINGLETON.init(uart);
+
+    console::init(get_uart());
+
+    println!("kernel is booting, hart {}", hartid);
+    println!("  UART initialized");
+
+    memory::phys::init();
+    let kmem_stats = memory::phys::stats();
+    println!(
+        "  kernel page table initialized, total pages: {}, physical memory {:#x} - {:#x}",
+        kmem_stats.num_pages, kmem_stats.phys_start, kmem_stats.phys_end,
+    );
+
+    kernel_allocator::init();
+    println!("  kernel heap initialized");
+
+    memory::vm::init();
+    memory::vm::init_hart();
+    // memory::vm::print_kernel_debug_info();
+    println!("  virtual memory initialized, switched to virtual addresses");
+
+    trap::init();
+    trap::init_hart();
+    println!("  traps initialized");
+
+    plic::init_hart();
+    println!("  PLIC initialized");
+
+    let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
+    println!(
+        "  block device initialized (capacity = {} kb)",
+        virtio_blk.capacity_kb()
+    );
+    disk::init_disk(virtio_blk);
+
+    exec::init();
+    println!("  process scheduler initialized");
+
+    main_hart_signal_init_done();
+
+    println!("kernel init completed, hart {}", hartid);
+}
+
+fn non_boot_hart_init(hartid: u8) {
+    println!("hart {} starting", hartid);
+
+    memory::vm::init_hart();
+    trap::init_hart();
+    plic::init_hart();
+
+    println!("hart {} ready", hartid);
+}
+
+fn post_boot_hart(hartid: u8) -> ! {
+    exec::scheduler();
+}
+
 #[no_mangle]
 pub extern "C" fn kmain() -> ! {
     let hartid = arch::get_hartid();
 
     if hartid == 0 {
-        let uart = Uart::init(QemuVirtMachine::UART0);
-        UART_SINGLETON.init(uart);
-
-        console::init(get_uart());
-
-        println!("kernel is booting, hart {}", hartid);
-        println!("  UART initialized");
-
-        memory::phys::init();
-        let kmem_stats = memory::phys::stats();
-        println!(
-            "  kernel page table initialized, total pages: {}, physical memory {:#x} - {:#x}",
-            kmem_stats.num_pages, kmem_stats.phys_start, kmem_stats.phys_end,
-        );
-
-        kernel_allocator::init();
-        println!("  kernel heap initialized");
-
-        memory::vm::init();
-        memory::vm::init_hart();
-        // memory::vm::print_kernel_debug_info();
-        println!("  virtual memory initialized, switched to virtual addresses");
-
-        trap::init();
-        trap::init_hart();
-        println!("  traps initialized");
-
-        plic::init_hart();
-        println!("  PLIC initialized");
-
-        let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
-        println!(
-            "  block device initialized (capacity = {} kb)",
-            virtio_blk.capacity_kb()
-        );
-        disk::init_disk(virtio_blk);
-
-        exec::init();
-        println!("  process scheduler initialized");
-
-        main_hart_signal_init_done();
-
-        println!("kernel init completed, hart {}", hartid);
+        boot_hart_init(hartid);
     } else {
         wait_for_main_hart_init_signal();
 
-        println!("hart {} starting", hartid);
-
-        memory::vm::init_hart();
-        trap::init_hart();
-        plic::init_hart();
-
-        println!("hart {} ready", hartid);
+        non_boot_hart_init(hartid);
     }
 
-    exec::scheduler();
+    post_boot_hart(hartid);
 }
