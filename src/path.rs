@@ -39,6 +39,10 @@ impl Path {
         Ok(Path { segments })
     }
 
+    pub fn is_root(&self) -> bool {
+        self.segments.len() == 0
+    }
+
     pub fn segments(&self) -> &Vec<ShortAsciiString> {
         &self.segments
     }

@@ -266,7 +266,7 @@ impl<'a, Dev: BlockDevice> Fs<'a, Dev> {
     }
 
     async fn resolve_path_to_inode(&mut self, path: &Path) -> Option<InodeNumber> {
-        if path.segments().len() == 0 {
+        if path.is_root() {
             // root dir
             return Some(InodeNumber(1));
         }
@@ -339,6 +339,7 @@ impl<'a, Dev: BlockDevice> FsApi for Fs<'a, Dev> {
             .resolve_path_to_inode(path)
             .await
             .ok_or("file does not exist")?;
+        // TODO: prevent from working on directories
         read_all(self, inode_num).await
     }
 
@@ -347,6 +348,7 @@ impl<'a, Dev: BlockDevice> FsApi for Fs<'a, Dev> {
             .resolve_path_to_inode(path)
             .await
             .ok_or("file does not exist")?;
+        // TODO: prevent from working on directories
         write_all(self, inode_num, content).await
     }
 

@@ -1,8 +1,8 @@
 #![cfg_attr(not(test), no_std)]
 
-mod block_device;
+pub mod block_device;
 mod fs;
-mod fs_api;
+pub mod fs_api;
 mod fs_debug_walker;
 mod layout;
 mod path;

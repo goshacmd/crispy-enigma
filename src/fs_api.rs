@@ -7,16 +7,19 @@ use crate::{Path, ShortAsciiString};
 // TODO: enums for error values?
 // TODO: path type
 
+#[derive(Debug)]
 pub struct DirectoryEntry {
     pub filename: ShortAsciiString,
     pub inode_num: InodeNumber,
 }
 
+#[derive(Debug)]
 pub enum FileType {
     RegularFile,
     Directory,
 }
 
+#[derive(Debug)]
 pub struct Stat {
     pub inode_num: InodeNumber,
     pub size_bytes: u64,
