@@ -63,6 +63,7 @@ pub fn init() {
     assert!(PAGE_SIZE == 4096, "kmem: unsupported machine page size");
 
     let mut allocator = PhysicalPageAllocator::empty();
+    // TODO: use `ram_size` instead
     if let Err(err) = allocator.init(HEAP_START(), HEAP_END()) {
         panic!("kmem: {}", err);
     }
