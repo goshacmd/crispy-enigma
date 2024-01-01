@@ -7,6 +7,7 @@ OUTPUT_ARCH( "riscv" )
 ENTRY ( _entry )
 
 PROVIDE(_hart_stack_size = 16K);
+PROVIDE(_hart_interrupt_stack_size = 8K);
 PROVIDE(_max_hart_id = 4);
 
 MEMORY
@@ -55,6 +56,12 @@ SECTIONS
     . += (_max_hart_id + 1) * _hart_stack_size;
     PROVIDE(_stack_end = .);
   } >RAM AT>RAM
+
+  .interrupt_stack (NOLOAD): ALIGN(4K) {
+    PROVIDE(_interrupt_stack_start = .);
+    . += (_max_hart_id + 1) * _hart_interrupt_stack_size;
+    PROVIDE(_interrupt_stack_end = .);
+  }
 
   .heap (NOLOAD) : ALIGN(4K) {
     PROVIDE(_heap_start = .);

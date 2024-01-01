@@ -322,6 +322,8 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
     process_kernel_thread::switch_to_user_mode();
 }
 
+// TODO: use hart interrupt stacks in trap handlers
+
 // Timer interrupts will come here via machine-mode handler, everything else will come here directly.
 // Push all registers onto hart's kernel stack, call Rust handler, then restore registers and sret.
 // It's important that this is 4-aligned as RISC-V uses the least two bits to encode other trap handler information

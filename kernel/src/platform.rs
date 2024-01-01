@@ -81,6 +81,10 @@ pub mod QemuVirtMachine {
         PhysicalAddress::new(unsafe { _STACK_START as usize })
     }
 
+    pub fn INTERRUPT_STACK_START() -> PhysicalAddress {
+        PhysicalAddress::new(unsafe { _INTERRUPT_STACK_START as usize })
+    }
+
     pub fn HEAP_START() -> PhysicalAddress {
         PhysicalAddress::new(unsafe { _HEAP_START as usize })
     }
@@ -93,6 +97,9 @@ pub mod QemuVirtMachine {
         static _TEXT_END: *mut u8;
         static _STACK_START: *mut u8;
         static _STACK_END: *mut u8;
+        static _INTERRUPT_STACK_START: *mut u8;
+        static _INTERRUPT_STACK_END: *mut u8;
+        static _HART_INTERRUPT_STACK_SIZE: *mut u8;
         static _HEAP_START: *mut u8;
         static _HEAP_END: *mut u8;
     }

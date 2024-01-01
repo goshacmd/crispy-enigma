@@ -175,6 +175,8 @@ impl KernelAddressSpace {
             )
             .expect("vm: could not map kernel executable region for the kernel");
 
+        // TODO: guard pages around main thread & interrupt handler stacks
+
         // - the rest of the physical memory that we'll be using (read & write)
         address_space
             .map_many_pages(

@@ -390,7 +390,15 @@ macro_rules! save_user_registers_in_trapframe {
     };
 }
 
+// expects traphandler stack start address to be in `sscratch`
+// TODO: how will this work with nested trap handlers? if sp is always reset
+// macro_rules! switch_to_trap_stack_and_push_registers_onto_stack {
+//     () => {
+//     };
+// }
+
 // call this when switching from user mode to supervisor mode in an interrupt handler
+// FIXME: assumes user code does not override `tp`
 macro_rules! user_to_supervisor_switch {
     () => {
         concat!(

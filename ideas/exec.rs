@@ -5,6 +5,7 @@ struct Context {
 }
 
 // use `sscratch` to put ptr to context before running; then in asm code, save trapframe into that addr
+// BETTER: push context onto stack, then trap handler can get a pointer to it
 fn trap_handler() {
     // no yields, etc here - every trap returns control after completion
     // this way, trap handler can have its own stack per hart, too, and ultimately be able to handle stack overflow
