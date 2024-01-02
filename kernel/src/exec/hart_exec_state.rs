@@ -5,7 +5,7 @@ use crate::memory::VirtualAddress;
 use crate::share::hart_local;
 use crate::trap::ThreadInterruptsStatus;
 
-use super::context_switch::KernelThreadYieldContext;
+use super::context_switch::{KernelThreadYieldContext, NewTrapframe};
 use super::process::{Process, ProcessPollResult};
 
 // TODO: let threads finish + return values
@@ -28,6 +28,7 @@ impl SchedulerThread {
 pub struct KernelThread {
     // kernel threads are supposed to run forever, and never quit
     entry: fn() -> !,
+    // trapframe: NewTrapframe,
     yield_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
@@ -204,7 +205,7 @@ impl HartExecutionState {
     #[inline]
     fn get_current_process_kernel_thread_context_ptr(&self) -> *const KernelThreadYieldContext {
         let process_ptr = self.current_process_ptr().expect("no current process");
-        unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ as *mut _ }
+        unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ }
     }
 }
 unsafe impl Sync for HartExecutionState {}
@@ -296,7 +297,7 @@ pub mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
-    use crate::trap::interrupts_off;
+    use crate::trap::{activate_kernel_thread_interrupt_handler, interrupts_off};
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::{
@@ -379,6 +380,7 @@ pub mod scheduler_thread {
             }
         });
 
+        activate_kernel_thread_interrupt_handler();
         with_kernel_thread(kernel_thread_ptr, || {
             unsafe { switch_to_kernel_thread() };
         })

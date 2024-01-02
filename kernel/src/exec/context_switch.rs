@@ -132,6 +132,13 @@ pub struct NewTrapframe {
     pub regs: CPURegisters,
     pub pc: usize,
 }
+impl NewTrapframe {
+    pub fn with_pc_and_sp(pc: usize, sp: usize) -> Self {
+        let mut regs = CPURegisters::empty();
+        regs.sp = sp;
+        NewTrapframe { regs, pc }
+    }
+}
 
 /// Describes the registers of user process are preserved & restored when switching between user process and kernel interrupt handler
 #[repr(C)]

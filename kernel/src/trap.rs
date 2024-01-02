@@ -41,6 +41,14 @@ fn activate_kernel_interrupt_handler() {
     s_csr::set_stvec(stvec);
 }
 
+pub fn activate_kernel_thread_interrupt_handler() {
+    // TODO:
+    return;
+    let handler_addr = addr_of_asm_kernel_thread_interrupt_handler();
+    let stvec = Tvec::new(TrapMode::Direct, handler_addr);
+    s_csr::set_stvec(stvec);
+}
+
 pub fn activate_user_process_interrupt_handler() {
     let handler_addr = addr_of_asm_user_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
@@ -291,6 +299,20 @@ extern "C" fn s_kernel_trap_handler() {
     s_csr::set_sstatus(sstatus);
 }
 
+#[no_mangle]
+unsafe extern "C" fn new_raw_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
+    let sepc = s_csr::sepc();
+    let sstatus = s_csr::sstatus();
+    let scause = s_csr::scause();
+
+    println!("h {}, regs {:?}", get_hartid(), *regs);
+
+    // TODO: save trap registers into kernel thread struct
+
+    // TODO: return either to main thread or back to process
+    loop {}
+}
+
 // TODO: make this work
 #[no_mangle]
 unsafe extern "C" fn new_raw_user_trap_handler(regs: *mut CPURegisters) -> ! {
@@ -385,6 +407,21 @@ _supervisor_kernel_interrupt_handler:",
 "
 );
 
+global_asm!(
+    "
+.global _supervisor_kernel_thread_interrupt_handler
+.align 4
+_supervisor_kernel_thread_interrupt_handler:",
+    switch_to_trap_stack_and_push_registers_onto_stack!(),
+    restore_kernel_gp!(),
+    "
+    call new_raw_kernel_thread_trap_handler
+    # should never return, but in case it does, loop forever
+_xkt:
+    j _xkt
+"
+);
+
 // This handler will get called if an interrupt happens while in user mode
 global_asm!(
     "
@@ -396,24 +433,28 @@ _supervisor_user_interrupt_handler:
     // switch_to_trap_stack_and_push_registers_onto_stack!(),
     // restore_kernel_gp!(),
     // "call new_raw_user_trap_handler",
-    // "j _x",
+    // "j _xut",
     user_to_supervisor_switch!(),
     "
     call s_user_trap_handler
     # s_user_trap_handler should never return but if it does, this will just loop forever
-_x:
-    j _x
+_xut:
+    j _xut
 "
 );
 extern "C" {
     fn _supervisor_kernel_interrupt_handler();
     fn _supervisor_user_interrupt_handler();
+    fn _supervisor_kernel_thread_interrupt_handler();
 }
 #[inline]
 fn addr_of_asm_kernel_interrupt_handler() -> u64 {
     _supervisor_kernel_interrupt_handler as *const u64 as u64
 }
-
+#[inline]
+fn addr_of_asm_kernel_thread_interrupt_handler() -> u64 {
+    _supervisor_kernel_thread_interrupt_handler as *const u64 as u64
+}
 #[inline]
 fn addr_of_asm_user_interrupt_handler() -> u64 {
     _supervisor_user_interrupt_handler as *const u64 as u64
