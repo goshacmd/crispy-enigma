@@ -160,7 +160,6 @@ pub extern "C" fn kmain(hartid: u64, fdt_ptr: *const u8) -> ! {
 
     if hartid == 0 {
         boot_hart_init(hartid, fdt_ptr);
-        loop {}
         main_hart_signal_init_done();
     } else {
         wait_for_main_hart_init_signal();
