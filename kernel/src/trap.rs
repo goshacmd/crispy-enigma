@@ -7,7 +7,8 @@ use crate::arch::get_hartid;
 use crate::device::plic;
 use crate::exec::context_switch::{
     restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
-    user_to_supervisor_switch,
+    switch_to_trap_stack_and_push_registers_onto_stack, user_to_supervisor_switch, CPURegisters,
+    Trapframe,
 };
 use crate::exec::{self, current_thread, process_kernel_thread, syscall::handle_syscall};
 use crate::kernel::{handle_uart0_interrupt, handle_virtio0_interrupt};
@@ -25,6 +26,12 @@ pub fn init() {}
 pub fn init_hart() {
     activate_kernel_interrupt_handler();
 
+    // FIXME: only used for the wip trap handling with separate interrupt stack
+    let hartid = get_hartid();
+    let hart_trap_stack: usize =
+        crate::platform::QemuVirtMachine::interrupt_stack_start_for_hart(hartid);
+    setup_interrupt_stack(hart_trap_stack, hartid as usize);
+
     interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
@@ -38,6 +45,20 @@ pub fn activate_user_process_interrupt_handler() {
     let handler_addr = addr_of_asm_user_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
     s_csr::set_stvec(stvec);
+}
+
+#[inline]
+fn setup_interrupt_stack(base_stack_addr: usize, hartid: usize) {
+    // store hart id at stack top
+    let top_ptr = (base_stack_addr - 8) as *mut usize;
+    unsafe {
+        *top_ptr = hartid as usize;
+    }
+
+    // set stack addr
+    unsafe {
+        core::arch::asm!("csrw sscratch, {}", in(reg) base_stack_addr - 16);
+    }
 }
 
 #[derive(Debug)]
@@ -241,6 +262,7 @@ extern "C" fn s_kernel_trap_handler() {
             s_csr::Interrupt::SupervisorSoft => {
                 handle_clock_interrupt();
 
+                // TODO: make similar to user process handling in that `yield_kernel_thread_to_scheduler` cannot return control back here
                 if current_thread::is_running_kernel_thread() {
                     mark_interrupt_handler_exit();
                     exec::yield_kernel_thread_to_scheduler();
@@ -269,6 +291,25 @@ extern "C" fn s_kernel_trap_handler() {
     s_csr::set_sstatus(sstatus);
 }
 
+// TODO: make this work
+#[no_mangle]
+unsafe extern "C" fn new_raw_user_trap_handler(regs: *mut CPURegisters) -> ! {
+    let sepc = s_csr::sepc();
+    let sstatus = s_csr::sstatus();
+    let scause = s_csr::scause();
+
+    println!("h {}, regs {:?}", get_hartid(), *regs);
+
+    let proc = process_kernel_thread::get_current_process_ptr();
+    let tf = (*proc).trapframe_ptr();
+    (*tf).pc = sepc as usize;
+    // FIXME:
+    // copy_registers(regs, tf);
+
+    // TODO: return either to main thread or back to process
+    loop {}
+}
+
 /// Gets called via assembly code if an interrupt occurs while running in U-mode
 /// This one should never return
 /// This runs on the user process's kernel thread, as opposed to the main hart's thread
@@ -295,8 +336,7 @@ unsafe extern "C" fn s_user_trap_handler() -> ! {
 
                 // TODO: decide if we want to give up CPU now
                 mark_interrupt_handler_exit();
-                exec::yield_process_to_scheduler();
-                mark_interrupt_handler_entry();
+                exec::switch_to_scheduler();
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other user interrupt: {:?}", int),
@@ -352,6 +392,11 @@ global_asm!(
 .align 4
 _supervisor_user_interrupt_handler:
 ",
+    // TODO: uncomment once working
+    // switch_to_trap_stack_and_push_registers_onto_stack!(),
+    // restore_kernel_gp!(),
+    // "call new_raw_user_trap_handler",
+    // "j _x",
     user_to_supervisor_switch!(),
     "
     call s_user_trap_handler

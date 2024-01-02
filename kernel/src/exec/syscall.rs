@@ -45,5 +45,6 @@ unsafe fn handler_sys_exit(process: *mut Process) -> usize {
     let trapframe = (*process).trapframe_ptr();
     let exit_code = (*trapframe).a0;
 
+    // TODO:
     exit(exit_code);
 }

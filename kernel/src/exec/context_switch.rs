@@ -52,6 +52,87 @@ impl KernelThreadYieldContext {
     }
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CPURegisters {
+    pub ra: usize,  // 0
+    pub sp: usize,  // 8
+    pub gp: usize,  // 16
+    pub tp: usize,  // 24
+    pub t0: usize,  // 32
+    pub t1: usize,  // 40
+    pub t2: usize,  // 48
+    pub s0: usize,  // 56
+    pub s1: usize,  // 64
+    pub a0: usize,  // 72
+    pub a1: usize,  // 80
+    pub a2: usize,  // 88
+    pub a3: usize,  // 96
+    pub a4: usize,  // 104
+    pub a5: usize,  // 112
+    pub a6: usize,  // 120
+    pub a7: usize,  // 128
+    pub s2: usize,  // 136
+    pub s3: usize,  // 144
+    pub s4: usize,  // 152
+    pub s5: usize,  // 160
+    pub s6: usize,  // 168
+    pub s7: usize,  // 176
+    pub s8: usize,  // 184
+    pub s9: usize,  // 192
+    pub s10: usize, // 200
+    pub s11: usize, // 208
+    pub t3: usize,  // 216
+    pub t4: usize,  // 224
+    pub t5: usize,  // 232
+    pub t6: usize,  // 240
+}
+impl CPURegisters {
+    #[inline]
+    pub fn empty() -> Self {
+        CPURegisters {
+            ra: 0,
+            sp: 0,
+            gp: 0,
+            tp: 0,
+            t0: 0,
+            t1: 0,
+            t2: 0,
+            s0: 0,
+            s1: 0,
+            a0: 0,
+            a1: 0,
+            a2: 0,
+            a3: 0,
+            a4: 0,
+            a5: 0,
+            a6: 0,
+            a7: 0,
+            s2: 0,
+            s3: 0,
+            s4: 0,
+            s5: 0,
+            s6: 0,
+            s7: 0,
+            s8: 0,
+            s9: 0,
+            s10: 0,
+            s11: 0,
+            t3: 0,
+            t4: 0,
+            t5: 0,
+            t6: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct NewTrapframe {
+    pub regs: CPURegisters,
+    pub pc: usize,
+}
+
 /// Describes the registers of user process are preserved & restored when switching between user process and kernel interrupt handler
 #[repr(C)]
 #[derive(Debug)]
@@ -145,9 +226,14 @@ impl Trapframe {
 #[inline]
 pub unsafe fn yield_hart_to_kernel_thread(
     old: *mut KernelThreadYieldContext,
-    new: *mut KernelThreadYieldContext,
+    new: *const KernelThreadYieldContext,
 ) {
     unsafe { _switch_hart_kernel_thread_yield_context(old, new) };
+}
+
+#[inline]
+pub unsafe fn restore_kernel_thread(dest: *mut KernelThreadYieldContext) {
+    unsafe { _switch_hart_kernel_thread_yield_context_without_saving(dest) }
 }
 
 // performs context switch between kernel threads (usually between main thread of a hart & a kernel thread of a user process)
@@ -189,13 +275,34 @@ _switch_hart_kernel_thread_yield_context:
     ld s11, 104(a1)
 
     ret
+
+.global _switch_hart_kernel_thread_yield_context_without_saving
+_switch_hart_kernel_thread_yield_context_without_saving:
+    ld ra, 0(a0)
+    ld sp, 8(a0)
+    ld s0, 16(a0)
+    ld s1, 24(a0)
+    ld s2, 32(a0)
+    ld s3, 40(a0)
+    ld s4, 48(a0)
+    ld s5, 56(a0)
+    ld s6, 64(a0)
+    ld s7, 72(a0)
+    ld s8, 80(a0)
+    ld s9, 88(a0)
+    ld s10, 96(a0)
+    ld s11, 104(a0)
+
+    ret
 "
 );
 extern "C" {
     fn _switch_hart_kernel_thread_yield_context(
         old: *mut KernelThreadYieldContext,
-        new: *mut KernelThreadYieldContext,
+        new: *const KernelThreadYieldContext,
     );
+
+    fn _switch_hart_kernel_thread_yield_context_without_saving(dest: *mut KernelThreadYieldContext);
 }
 
 // when switching from user process to kernel (via interrupts), we should restore `gp` register
@@ -219,7 +326,7 @@ macro_rules! save_registers_on_stack {
             # save the registers
             sd ra, 0(sp)
             sd sp, 8(sp)
-            sd gp, 16(gp)
+            sd gp, 16(sp)
             sd tp, 24(sp)
             sd t0, 32(sp)
             sd t1, 40(sp)
@@ -390,12 +497,68 @@ macro_rules! save_user_registers_in_trapframe {
     };
 }
 
+// TODO: handle the fact that `tp` register might have been changed by the user process
 // expects traphandler stack start address to be in `sscratch`
 // TODO: how will this work with nested trap handlers? if sp is always reset
-// macro_rules! switch_to_trap_stack_and_push_registers_onto_stack {
-//     () => {
-//     };
-// }
+macro_rules! switch_to_trap_stack_and_push_registers_onto_stack {
+    () => {
+        r#"
+            csrrw sp, sscratch, sp # swap sp and sscratch
+
+            # make room on stack
+            addi sp, sp, -256
+
+            # save registers on stack
+            sd ra, 0(sp)
+
+            # fetch sp from sscratch into the now-free ra slot and push onto stack
+            csrr ra, sscratch
+            sd ra, 8(sp)
+
+            sd gp, 16(sp)
+            sd tp, 24(sp)
+            sd t0, 32(sp)
+            sd t1, 40(sp)
+            sd t2, 48(sp)
+            sd s0, 56(sp)
+            sd s1, 64(sp)
+            sd a0, 72(sp)
+            sd a1, 80(sp)
+            sd a2, 88(sp)
+            sd a3, 96(sp)
+            sd a4, 104(sp)
+            sd a5, 112(sp)
+            sd a6, 120(sp)
+            sd a7, 128(sp)
+            sd s2, 136(sp)
+            sd s3, 144(sp)
+            sd s4, 152(sp)
+            sd s5, 160(sp)
+            sd s6, 168(sp)
+            sd s7, 176(sp)
+            sd s8, 184(sp)
+            sd s9, 192(sp)
+            sd s10, 200(sp)
+            sd s11, 208(sp)
+            sd t3, 216(sp)
+            sd t4, 224(sp)
+            sd t5, 232(sp)
+            sd t6, 240(sp)
+
+            # make arg0 = ptr to CPURegisters
+            addi a0, sp, 0
+
+            # restore tp from initial stack start
+            ld tp, 264(sp)
+
+            # restore sscratch
+            addi a1, sp, 256
+            csrw sscratch, a1
+
+            addi sp, sp, -8
+        "#
+    };
+}
 
 // call this when switching from user mode to supervisor mode in an interrupt handler
 // FIXME: assumes user code does not override `tp`
@@ -428,5 +591,5 @@ pub(crate) use {
     load_trapframe_addr_into_a0, restore_kernel_gp, restore_registers_from_stack,
     restore_user_registers_from_trapframe, save_registers_on_stack,
     save_user_registers_in_trapframe, supervisor_to_user_switch_and_sret,
-    user_to_supervisor_switch,
+    switch_to_trap_stack_and_push_registers_onto_stack, user_to_supervisor_switch,
 };

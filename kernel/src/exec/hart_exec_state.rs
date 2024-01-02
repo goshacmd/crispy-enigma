@@ -1,6 +1,5 @@
 use core::cell::UnsafeCell;
 use core::mem;
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
 use crate::share::hart_local;
@@ -47,12 +46,14 @@ impl KernelThread {
 unsafe impl Sync for KernelThread {}
 
 pub struct ProcessTrampolineKernelThread {
+    stack_start: VirtualAddress,
     yield_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
 impl ProcessTrampolineKernelThread {
     pub fn new(kernel_stack_start: VirtualAddress) -> Self {
         ProcessTrampolineKernelThread {
+            stack_start: kernel_stack_start,
             yield_context: KernelThreadYieldContext::with_ra_and_sp(
                 process_kernel_thread::switch_to_user_mode,
                 kernel_stack_start,
@@ -201,7 +202,7 @@ impl HartExecutionState {
     }
 
     #[inline]
-    fn get_current_process_kernel_thread_context_ptr(&self) -> *mut KernelThreadYieldContext {
+    fn get_current_process_kernel_thread_context_ptr(&self) -> *const KernelThreadYieldContext {
         let process_ptr = self.current_process_ptr().expect("no current process");
         unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ as *mut _ }
     }
@@ -459,7 +460,7 @@ pub mod process_kernel_thread {
     };
 
     use super::super::context_switch::{
-        supervisor_to_user_switch_and_sret, yield_hart_to_kernel_thread, Trapframe,
+        restore_kernel_thread, supervisor_to_user_switch_and_sret, Trapframe,
     };
     use super::{current_thread, get_current_hart_exec_state, Process, ProcessPollResult};
 
@@ -474,16 +475,17 @@ pub mod process_kernel_thread {
     unsafe fn switch_to_scheduler_thread(poll_result: ProcessPollResult) {
         let exec_state = get_current_hart_exec_state();
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
-        let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
         exec_state.set_poll_result(poll_result);
 
         fence(Ordering::SeqCst);
-        yield_hart_to_kernel_thread(process_thread_context, scheduler_thread_context);
+        // we're not saving `process_thread_context` because this will only be called from interrupt handler, and we don't want to save that
+        // we want trampoline thread to always switch to user mode when switched to
+        restore_kernel_thread(scheduler_thread_context);
         fence(Ordering::SeqCst);
     }
 
-    pub fn yield_to_main(poll_result: ProcessPollResult) {
+    pub fn switch_to_main(poll_result: ProcessPollResult) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
         }
@@ -503,6 +505,7 @@ pub mod process_kernel_thread {
         });
 
         unsafe { switch_to_scheduler_thread(poll_result) };
+        panic!("impossible");
     }
 
     pub fn switch_to_user_mode() -> ! {

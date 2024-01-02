@@ -52,6 +52,12 @@ _STACK_START: .dword _stack_start
 .global _STACK_END
 _STACK_END: .dword _stack_end
 
+.global _INTERRUPT_STACK_START
+_INTERRUPT_STACK_START: .dword _interrupt_stack_start
+
+.global _HART_INTERRUPT_STACK_SIZE
+_HART_INTERRUPT_STACK_SIZE: .dword _hart_interrupt_stack_size
+
 .global _HEAP_START
 _HEAP_START: .dword _heap_start
 

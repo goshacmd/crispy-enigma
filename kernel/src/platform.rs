@@ -81,8 +81,11 @@ pub mod QemuVirtMachine {
         PhysicalAddress::new(unsafe { _STACK_START as usize })
     }
 
-    pub fn INTERRUPT_STACK_START() -> PhysicalAddress {
-        PhysicalAddress::new(unsafe { _INTERRUPT_STACK_START as usize })
+    pub fn interrupt_stack_start_for_hart(hartid: u8) -> usize {
+        let segment_start = unsafe { _INTERRUPT_STACK_START as usize };
+        let size = unsafe { _HART_INTERRUPT_STACK_SIZE as usize };
+
+        segment_start + ((1 + hartid as usize) * size)
     }
 
     pub fn HEAP_START() -> PhysicalAddress {
