@@ -38,7 +38,9 @@ impl KernelThread {
             entry,
             trapframe: Trapframe::with_pc_and_sp(
                 kernel_thread::thread_start as usize,
-                stack_start.as_usize(),
+                // keep 128 bytes on the stack for trampoline
+                // FIXME: can this be avoided?
+                stack_start.as_usize() - 128,
             ),
             trampoline_context: KernelThreadYieldContext::with_ra_and_sp(
                 kernel_thread::switch_to_kernel_thread_first_time,
