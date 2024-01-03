@@ -6,8 +6,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::arch::get_hartid;
 use crate::device::plic;
 use crate::exec::context_switch::{
-    restore_kernel_gp, restore_registers_and_sret, restore_registers_from_stack,
-    save_registers_on_stack, switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
+    restore_kernel_gp, restore_registers_and_sret,
+    switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
 };
 use crate::exec::kernel_thread;
 use crate::exec::{self, current_thread, process_kernel_thread, syscall::handle_syscall};
@@ -254,10 +254,12 @@ fn stop_hart_if_panicked() {
 
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
-extern "C" fn s_kernel_trap_handler() {
+extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
     mark_interrupt_handler_entry();
 
     stop_hart_if_panicked();
+
+    let hartid = get_hartid();
 
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
@@ -276,19 +278,21 @@ extern "C" fn s_kernel_trap_handler() {
         },
         STrap::Exception(exc) => {
             // TODO: handle exceptions in kernel and user code differently
-            panic!("kernel exception occurred: {:?}, pc: {:x}", exc, sepc);
+            panic!(
+                "kernel exception occurred: {:?}, pc: {:x}, hart: {}",
+                exc, sepc, hartid
+            );
         }
     }
 
     mark_interrupt_handler_exit();
-
-    // yield may have caused some traps to occur, restore sepc and sstatus
-    s_csr::set_sepc(sepc);
-    s_csr::set_sstatus(sstatus);
+    unsafe {
+        restore_registers_and_sret(regs);
+    }
 }
 
 #[no_mangle]
-unsafe extern "C" fn new_raw_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
+unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
     mark_interrupt_handler_entry();
     activate_kernel_interrupt_handler();
     stop_hart_if_panicked();
@@ -324,11 +328,13 @@ unsafe extern "C" fn new_raw_kernel_thread_trap_handler(regs: *mut CPURegisters)
     }
 
     mark_interrupt_handler_exit();
-    restore_registers_and_sret(&(*tf).regs as *const _);
+    // FIXME: this could just be restore_registers_and_sret(&(*tf).regs as *const _);
+    // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
+    kernel_thread::switch_to_kernel_thread_first_time();
 }
 
 #[no_mangle]
-unsafe extern "C" fn new_raw_user_trap_handler(regs: *mut CPURegisters) -> ! {
+unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
     mark_interrupt_handler_entry();
     activate_kernel_interrupt_handler();
     stop_hart_if_panicked();
@@ -337,14 +343,10 @@ unsafe extern "C" fn new_raw_user_trap_handler(regs: *mut CPURegisters) -> ! {
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
 
-    // println!("h {}, regs {:?}", get_hartid(), *regs);
-
     let proc = process_kernel_thread::get_current_process_ptr();
     let tf = (*proc).trapframe_ptr();
     (*tf).pc = sepc as usize;
     (*tf).regs = *regs;
-
-    // println!("h {}, scause {:?}", get_hartid(), scause.trap());
 
     match scause.trap() {
         STrap::Interrupt(int) => match int {
@@ -389,16 +391,13 @@ global_asm!(
 .global _supervisor_kernel_interrupt_handler
 .align 4
 _supervisor_kernel_interrupt_handler:",
+    switch_to_trap_stack_and_push_registers_onto_stack!(),
     restore_kernel_gp!(),
-    save_registers_on_stack!(),
     "
-    # call Rust handler
-    call s_kernel_trap_handler
-    ",
-    restore_registers_from_stack!(),
-    "
-    # return
-    sret
+    call kernel_trap_handler
+    # should never return, but in case it does, loop forever
+_xk:
+    j _xk
 "
 );
 
@@ -410,7 +409,7 @@ _supervisor_kernel_thread_interrupt_handler:",
     switch_to_trap_stack_and_push_registers_onto_stack!(),
     restore_kernel_gp!(),
     "
-    call new_raw_kernel_thread_trap_handler
+    call exe_kernel_thread_trap_handler
     # should never return, but in case it does, loop forever
 _xkt:
     j _xkt
@@ -426,8 +425,8 @@ _supervisor_user_interrupt_handler:
 ",
     switch_to_trap_stack_and_push_registers_onto_stack!(),
     restore_kernel_gp!(),
-    "call new_raw_user_trap_handler
-    # new_raw_user_trap_handler should never return but if it does, this will just loop forever
+    "call exe_user_trap_handler
+    # should never return, but in case it does, loop forever
 _xut:
     j _xut
 "

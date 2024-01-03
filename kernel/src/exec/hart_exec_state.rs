@@ -301,7 +301,7 @@ pub mod scheduler_thread {
     };
 
     /// Will return once process kernel thread yields
-    unsafe fn switch_to_trampoline_kernel_thread() {
+    unsafe fn switch_to_user_process() {
         let exec_state = get_current_hart_exec_state();
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
         let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
@@ -362,7 +362,7 @@ pub mod scheduler_thread {
         });
 
         with_process(process_ptr, || {
-            unsafe { switch_to_trampoline_kernel_thread() };
+            unsafe { switch_to_user_process() };
         })
     }
 
