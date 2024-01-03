@@ -405,7 +405,7 @@ pub mod kernel_thread {
         fence(Ordering::SeqCst);
         restore_kernel_thread(scheduler_thread_context);
         fence(Ordering::SeqCst);
-        panic!("impossible");
+        unreachable!();
     }
 
     // TODO: make private
@@ -509,7 +509,7 @@ pub mod process_kernel_thread {
         });
 
         unsafe { switch_to_scheduler_thread(poll_result) };
-        panic!("impossible");
+        unreachable!();
     }
 
     pub fn switch_to_user_mode() -> ! {

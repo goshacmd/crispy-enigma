@@ -29,7 +29,7 @@ pub fn init_hart() {
     // FIXME: only used for the wip trap handling with separate interrupt stack
     let hartid = get_hartid();
     let hart_trap_stack: usize =
-        crate::platform::QemuVirtMachine::interrupt_stack_start_for_hart(hartid);
+        crate::platform::QemuVirtMachine::interrupt_stack_for_hart(hartid).top;
     setup_interrupt_stack(hart_trap_stack, hartid as usize);
 
     interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
