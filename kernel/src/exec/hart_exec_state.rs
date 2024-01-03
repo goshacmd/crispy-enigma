@@ -354,8 +354,9 @@ pub mod scheduler_thread {
         interrupts_off();
 
         current_thread::get_current_thread_interrupts_status().with(|int_status| {
-            if int_status.num_pauses > 1 {
-                println!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", int_status.num_pauses);
+            let num_pauses = int_status.num_pauses;
+            if num_pauses > 1 {
+                println!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", num_pauses);
                 loop {}
             }
         });
@@ -370,8 +371,9 @@ pub mod scheduler_thread {
 
         // TODO: is this needed in case of worker threads?
         current_thread::get_current_thread_interrupts_status().with(|int_status| {
-            if int_status.num_pauses > 1 {
-                println!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", int_status.num_pauses);
+            let num_pauses = int_status.num_pauses;
+            if num_pauses > 1 {
+                println!("scheduler thread cannot hold more than one lock (for thread struct itself) across context switches, found: {} locks", num_pauses);
                 loop {}
             }
         });
@@ -454,7 +456,6 @@ pub mod kernel_thread {
 pub mod process_kernel_thread {
     use core::sync::atomic::{fence, Ordering};
 
-    use crate::memory::VirtualAddress;
     use crate::riscv::s_csr;
     use crate::trap::{
         activate_user_process_interrupt_handler, interrupts_enabled, interrupts_off,
@@ -519,16 +520,14 @@ pub mod process_kernel_thread {
 
         let process_ptr = get_current_process_ptr();
 
-        let trapframe: *mut Trapframe;
-        unsafe {
-            trapframe = (*process_ptr).trapframe_ptr();
-        }
+        let trapframe_ptr: *mut Trapframe = unsafe { (*process_ptr).trapframe_ptr() };
+        let pc = unsafe { (*trapframe_ptr).pc };
 
         // set program counter
-        s_csr::set_sepc(unsafe { (*trapframe).pc as u64 });
+        s_csr::set_sepc(pc as u64);
 
         unsafe {
-            restore_registers_and_sret(&(*trapframe).regs as *const _);
+            restore_registers_and_sret(&(*trapframe_ptr).regs as *const _);
         }
     }
 }

@@ -327,7 +327,6 @@ unsafe extern "C" fn new_raw_kernel_thread_trap_handler(regs: *mut CPURegisters)
     restore_registers_and_sret(&(*tf).regs as *const _);
 }
 
-// TODO: make this work
 #[no_mangle]
 unsafe extern "C" fn new_raw_user_trap_handler(regs: *mut CPURegisters) -> ! {
     mark_interrupt_handler_entry();
@@ -377,58 +376,6 @@ unsafe extern "C" fn new_raw_user_trap_handler(regs: *mut CPURegisters) -> ! {
 
     mark_interrupt_handler_exit();
     // FIXME: why can't this just be restore_registers_and_sret?
-    process_kernel_thread::switch_to_user_mode();
-}
-
-/// Gets called via assembly code if an interrupt occurs while running in U-mode
-/// This one should never return
-/// This runs on the user process's kernel thread, as opposed to the main hart's thread
-#[no_mangle]
-unsafe extern "C" fn s_user_trap_handler() -> ! {
-    mark_interrupt_handler_entry();
-    // Now that we're in the kernel, switch to kernel interrupt handler
-    activate_kernel_interrupt_handler();
-
-    stop_hart_if_panicked();
-
-    let proc = process_kernel_thread::get_current_process_ptr();
-    // Save user program counter
-    let tf = (*proc).trapframe_ptr();
-    (*tf).pc = s_csr::sepc() as usize;
-
-    let scause = s_csr::scause();
-
-    match scause.trap() {
-        STrap::Interrupt(int) => match int {
-            // software interrupt means it's machine-level-forwarded timer interrupt
-            s_csr::Interrupt::SupervisorSoft => {
-                handle_clock_interrupt();
-
-                // TODO: decide if we want to give up CPU now
-                mark_interrupt_handler_exit();
-                exec::switch_to_scheduler();
-            }
-            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
-            _ => println!("other user interrupt: {:?}", int),
-        },
-        STrap::Exception(exc) => match exc {
-            s_csr::Exception::UserEnvCall => {
-                // pc points at `ecall` instruction, but we want to return to the next instruction
-                (*tf).pc += 4;
-
-                // TODO: interrupts on?
-
-                handle_syscall(proc);
-            }
-            _ => {
-                exec::fault(exc);
-            }
-        },
-    }
-
-    mark_interrupt_handler_exit();
-
-    // go back to user program
     process_kernel_thread::switch_to_user_mode();
 }
 
