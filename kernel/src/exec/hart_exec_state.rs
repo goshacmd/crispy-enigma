@@ -5,7 +5,7 @@ use crate::memory::VirtualAddress;
 use crate::share::hart_local;
 use crate::trap::ThreadInterruptsStatus;
 
-use super::context_switch::{KernelThreadYieldContext, NewTrapframe};
+use super::context_switch::{KernelThreadYieldContext, Trapframe};
 use super::process::{Process, ProcessPollResult};
 
 // TODO: let threads finish + return values
@@ -28,20 +28,28 @@ impl SchedulerThread {
 pub struct KernelThread {
     // kernel threads are supposed to run forever, and never quit
     entry: fn() -> !,
-    // trapframe: NewTrapframe,
-    yield_context: KernelThreadYieldContext,
+    trapframe: Trapframe,
+    trampoline_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
 impl KernelThread {
     pub fn new(entry: fn() -> !, stack_start: VirtualAddress) -> Self {
         KernelThread {
             entry,
-            yield_context: KernelThreadYieldContext::with_ra_and_sp(
+            trapframe: Trapframe::with_pc_and_sp(
+                kernel_thread::thread_start as usize,
+                stack_start.as_usize(),
+            ),
+            trampoline_context: KernelThreadYieldContext::with_ra_and_sp(
                 kernel_thread::switch_to_kernel_thread_first_time,
                 stack_start,
             ),
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
+    }
+
+    pub fn trapframe_ptr(&self) -> *mut Trapframe {
+        &self.trapframe as *const _ as *mut _
     }
 }
 unsafe impl Sync for KernelThread {}
@@ -195,11 +203,11 @@ impl HartExecutionState {
     }
 
     #[inline]
-    fn get_current_kernel_thread_yield_context_ptr(&self) -> *mut KernelThreadYieldContext {
+    fn get_current_kernel_thread_yield_context_ptr(&self) -> *const KernelThreadYieldContext {
         let kernel_thread_ptr = self
             .current_kernel_thread_ptr()
             .expect("no current kernel thread");
-        unsafe { &(&*kernel_thread_ptr).yield_context as *const _ as *mut _ }
+        unsafe { &(&*kernel_thread_ptr).trampoline_context as *const _ as *mut _ }
     }
 
     #[inline]
@@ -278,18 +286,6 @@ pub mod current_thread {
             _ => &exec_state.scheduler_thread.interrupts_status,
         }
     }
-
-    #[inline]
-    pub fn is_running_process() -> bool {
-        let exec_state = get_current_hart_exec_state();
-        exec_state.is_running_process()
-    }
-
-    #[inline]
-    pub fn is_running_kernel_thread() -> bool {
-        let exec_state = get_current_hart_exec_state();
-        exec_state.is_running_kernel_thread()
-    }
 }
 
 /// Utilities that only make sense when we're on the main kernel thread (scheduler)
@@ -297,7 +293,7 @@ pub mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
-    use crate::trap::{activate_kernel_thread_interrupt_handler, interrupts_off};
+    use crate::trap::interrupts_off;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::{
@@ -380,7 +376,6 @@ pub mod scheduler_thread {
             }
         });
 
-        activate_kernel_thread_interrupt_handler();
         with_kernel_thread(kernel_thread_ptr, || {
             unsafe { switch_to_kernel_thread() };
         })
@@ -388,29 +383,29 @@ pub mod scheduler_thread {
 }
 
 pub mod kernel_thread {
-    use core::arch::asm;
     use core::sync::atomic::{fence, Ordering};
 
     use crate::riscv::s_csr;
-    use crate::trap::interrupts_off;
+    use crate::trap::{activate_kernel_thread_interrupt_handler, interrupts_off};
 
-    use super::super::context_switch::yield_hart_to_kernel_thread;
+    use super::super::context_switch::{restore_kernel_thread, restore_registers_and_sret};
     use super::{get_current_hart_exec_state, KernelThread};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
-    pub unsafe fn switch_to_scheduler_thread() {
+    pub unsafe fn switch_to_scheduler_thread() -> ! {
         let exec_state = get_current_hart_exec_state();
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
-        let worker_thread_context = exec_state.get_current_kernel_thread_yield_context_ptr();
 
         exec_state.pop_kernel_thread();
 
         fence(Ordering::SeqCst);
-        yield_hart_to_kernel_thread(worker_thread_context, scheduler_thread_context);
+        restore_kernel_thread(scheduler_thread_context);
         fence(Ordering::SeqCst);
+        panic!("impossible");
     }
 
-    fn get_current_kernel_thread() -> *mut KernelThread {
+    // TODO: make private
+    pub fn get_current_kernel_thread() -> *mut KernelThread {
         let exec_state = get_current_hart_exec_state();
         let kernel_thread = exec_state
             .current
@@ -422,6 +417,9 @@ pub mod kernel_thread {
 
     pub fn switch_to_kernel_thread_first_time() -> ! {
         interrupts_off();
+
+        activate_kernel_thread_interrupt_handler();
+
         // return to supervisor mode with interrupts enabled
         s_csr::set_sstatus(
             s_csr::sstatus()
@@ -429,21 +427,24 @@ pub mod kernel_thread {
                 .set_spie(true),
         );
 
-        let pc = thread_start as usize;
+        let thread_ptr = get_current_kernel_thread();
+
+        let pc = unsafe { (*thread_ptr).trapframe.pc };
         // set program counter to kernel thread entry
         s_csr::set_sepc(pc as u64);
 
         unsafe {
-            asm!("sret", options(noreturn));
+            restore_registers_and_sret(&mut (*thread_ptr).trapframe.regs);
         }
     }
 
-    extern "C" fn thread_start() -> ! {
+    pub extern "C" fn thread_start() -> ! {
         let thread_ptr = get_current_kernel_thread();
         unsafe {
             let entry_fn = (*thread_ptr).entry;
             entry_fn();
         }
+        panic!("kernel threads are not supposed to finish");
         loop {}
         // TODO: allow threads to finish instead of running forever
     }
@@ -451,10 +452,8 @@ pub mod kernel_thread {
 
 /// Utilities that only make sense when we're in process kernel thread
 pub mod process_kernel_thread {
-    use core::arch::asm;
     use core::sync::atomic::{fence, Ordering};
 
-    use crate::arch::get_hartid;
     use crate::memory::VirtualAddress;
     use crate::riscv::s_csr;
     use crate::trap::{
@@ -462,7 +461,7 @@ pub mod process_kernel_thread {
     };
 
     use super::super::context_switch::{
-        restore_kernel_thread, supervisor_to_user_switch_and_sret, Trapframe,
+        restore_kernel_thread, restore_registers_and_sret, Trapframe,
     };
     use super::{current_thread, get_current_hart_exec_state, Process, ProcessPollResult};
 
@@ -520,26 +519,17 @@ pub mod process_kernel_thread {
 
         let process_ptr = get_current_process_ptr();
 
-        let kernel_sp: VirtualAddress;
         let trapframe: *mut Trapframe;
         unsafe {
-            kernel_sp = (*process_ptr).memory().kernel_stack_start_virt_addr();
             trapframe = (*process_ptr).trapframe_ptr();
         }
 
         // set program counter
         s_csr::set_sepc(unsafe { (*trapframe).pc as u64 });
-        // set kernel attrs
-        unsafe {
-            (*trapframe).hartid = get_hartid() as usize;
-            (*trapframe).kernel_thread_sp = kernel_sp.as_usize();
-        }
 
         unsafe {
-            asm!(supervisor_to_user_switch_and_sret!());
+            restore_registers_and_sret(&(*trapframe).regs as *const _);
         }
-
-        loop {}
     }
 }
 

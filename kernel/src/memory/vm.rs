@@ -10,7 +10,7 @@ use core::marker::PhantomData;
 use core::{ptr, slice};
 
 use crate::arch::PAGE_SIZE;
-use crate::exec::{context_switch::Trapframe, Process, ProcessId};
+use crate::exec::{Process, ProcessId};
 use crate::kernel::get_fdt_addr_and_sizd;
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
@@ -434,18 +434,14 @@ pub struct ProcessVirtualMemory {
     code_segment: MemorySegment,
     stack_segment: MemorySegment,
     kernel_stack_segment: MemorySegment,
-    trapframe_ptr_segment: MemorySegment,
-    trapframe_ptr: PhantomData<*mut Trapframe>,
 }
 impl ProcessVirtualMemory {
     /// Initializes the address space for a process by:
     /// - allocating and mapping a program stack page
     /// - allocating and mapping a program code page
     /// - loading program code
-    /// - allocating and mapping a trapframe page
     /// - allocating and mapping a kernel stack page
     /// - mapping kernel space into upper half of process address space
-    /// - initializing `sp` and `pc` of the trapframe
     pub fn new_with_program(program: Program) -> Option<ProcessVirtualMemory> {
         // TODO: free any allocated pages on initialization error
 
@@ -497,19 +493,6 @@ impl ProcessVirtualMemory {
             pages: STACK_SIZE_IN_PAGES,
         };
 
-        // trapframe pointer page
-        address_space
-            .create_page(
-                TRAPFRAME_PTR_VIRT_ADDR.vpn(),
-                Permissions::ReadWrite,
-                AccessControl::SupervisorOnly,
-            )
-            .ok()?;
-        let trapframe_ptr_segment = MemorySegment {
-            start_vpn: TRAPFRAME_PTR_VIRT_ADDR.vpn(),
-            pages: 1,
-        };
-
         // kernel thread stack
         for kernel_stack_guard_pg_idx in 0..STACK_GUARD_PAGES {
             // TODO: add guard pages to MemorySegment?
@@ -542,21 +525,8 @@ impl ProcessVirtualMemory {
             code_segment,
             stack_segment,
             kernel_stack_segment,
-            trapframe_ptr_segment,
-            trapframe_ptr: PhantomData,
         };
         Some(memory)
-    }
-
-    // TODO: model ownership of trapframe ptr in some better way
-    #[inline]
-    pub fn set_trapframe_ptr(&mut self, trapframe_ptr: *mut Trapframe) {
-        let ptr_virt_addr = self.trapframe_ptr_segment.start_virt_addr();
-        let ptr_phys_addr = self.address_space.virt_to_phys_addr(ptr_virt_addr).unwrap();
-        let ptr = ptr_phys_addr.as_byte_ptr_mut().cast::<*mut Trapframe>();
-        unsafe {
-            *ptr = trapframe_ptr;
-        }
     }
 
     #[inline]

@@ -88,14 +88,13 @@ impl Drop for Process {
 pub fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process {
     let program_code_buf = vm::PhysicalBuf::from_start_addr_and_len(program_addr, program_size);
     let program = vm::Program::new(program_code_buf);
-    let mut memory = vm::ProcessVirtualMemory::new_with_program(program)
+    let memory = vm::ProcessVirtualMemory::new_with_program(program)
         .expect("could not allocate memory for the process");
 
-    let mut trapframe = Box::new(Trapframe::empty_with_pc_and_sp(
+    let trapframe = Box::new(Trapframe::with_pc_and_sp(
         memory.code_start_virt_addr().as_usize(),
         memory.stack_start_virt_addr().as_usize(),
     ));
-    memory.set_trapframe_ptr(trapframe.as_mut() as *mut _);
 
     let kernel_trampoline_thread =
         ProcessTrampolineKernelThread::new(memory.kernel_stack_start_virt_addr());

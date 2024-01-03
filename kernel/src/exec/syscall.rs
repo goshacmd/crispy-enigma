@@ -18,15 +18,15 @@ pub unsafe fn handle_syscall(process: *mut Process) {
 
     let trapframe = (*process).trapframe_ptr();
 
-    match find_handler((*trapframe).a7) {
+    match find_handler((*trapframe).regs.a7) {
         Some(handler) => {
             let return_code = handler(process);
             // put syscall return value into a0 when done
-            (*trapframe).a0 = return_code;
+            (*trapframe).regs.a0 = return_code;
         }
         None => {
-            println!("unknown syscall code {}", (*trapframe).a7);
-            (*trapframe).a0 = 999; // fixme: -1?
+            println!("unknown syscall code {}", (*trapframe).regs.a7);
+            (*trapframe).regs.a0 = 999; // fixme: -1?
         }
     }
 }
@@ -35,7 +35,7 @@ pub unsafe fn handle_syscall(process: *mut Process) {
 // arg 1-6 - unused
 unsafe fn handle_sys_print(process: *mut Process) -> usize {
     let trapframe = (*process).trapframe_ptr();
-    let a0 = (*trapframe).a0;
+    let a0 = (*trapframe).regs.a0;
     println!("print call (pid {}): {}", (*process).pid, a0);
     0
 }
@@ -43,7 +43,7 @@ unsafe fn handle_sys_print(process: *mut Process) -> usize {
 // arg 0 - exit code
 unsafe fn handler_sys_exit(process: *mut Process) -> usize {
     let trapframe = (*process).trapframe_ptr();
-    let exit_code = (*trapframe).a0;
+    let exit_code = (*trapframe).regs.a0;
 
     // TODO:
     exit(exit_code);

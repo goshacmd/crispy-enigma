@@ -1,15 +1,15 @@
 //! Supervisor mode trap handling
 
-use core::arch::global_asm;
+use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::arch::get_hartid;
 use crate::device::plic;
 use crate::exec::context_switch::{
-    restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
-    switch_to_trap_stack_and_push_registers_onto_stack, user_to_supervisor_switch, CPURegisters,
-    Trapframe,
+    restore_kernel_gp, restore_registers_and_sret, restore_registers_from_stack,
+    save_registers_on_stack, switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
 };
+use crate::exec::kernel_thread;
 use crate::exec::{self, current_thread, process_kernel_thread, syscall::handle_syscall};
 use crate::kernel::{handle_uart0_interrupt, handle_virtio0_interrupt};
 use crate::panic::has_panicked;
@@ -43,7 +43,6 @@ fn activate_kernel_interrupt_handler() {
 
 pub fn activate_kernel_thread_interrupt_handler() {
     // TODO:
-    return;
     let handler_addr = addr_of_asm_kernel_thread_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
     s_csr::set_stvec(stvec);
@@ -65,7 +64,7 @@ fn setup_interrupt_stack(base_stack_addr: usize, hartid: usize) {
 
     // set stack addr
     unsafe {
-        core::arch::asm!("csrw sscratch, {}", in(reg) base_stack_addr - 16);
+        asm!("csrw sscratch, {}", in(reg) base_stack_addr - 16);
     }
 }
 
@@ -251,6 +250,8 @@ fn stop_hart_if_panicked() {
 //       and for that, trapframe page needs to be an array of pointers to trapframe, indexed by hartid; not the trapframe struct itself
 //       since kernel threads (and in the future, user process threads) share the same address space
 
+// TODO: implement kernel trap handler similar to others - i.e. using a separate interrupt stack (what about nesting?)
+
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
 extern "C" fn s_kernel_trap_handler() {
@@ -269,19 +270,6 @@ extern "C" fn s_kernel_trap_handler() {
             // software interrupt means it's machine-level-forwarded timer interrupt
             s_csr::Interrupt::SupervisorSoft => {
                 handle_clock_interrupt();
-
-                // TODO: make similar to user process handling in that `yield_kernel_thread_to_scheduler` cannot return control back here
-                if current_thread::is_running_kernel_thread() {
-                    mark_interrupt_handler_exit();
-                    exec::yield_kernel_thread_to_scheduler();
-                    mark_interrupt_handler_entry();
-                }
-
-                // TODO: decide if we want to give up CPU now, but only if there is a currently-running user process
-                // FIXME: not exactly being used at all rn
-                // if current_thread::is_running_process() {
-                //     yield_to_scheduler();
-                // }
             }
             s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
             _ => println!("other kernel interrupt: {:?}", int),
@@ -301,35 +289,95 @@ extern "C" fn s_kernel_trap_handler() {
 
 #[no_mangle]
 unsafe extern "C" fn new_raw_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
+    mark_interrupt_handler_entry();
+    activate_kernel_interrupt_handler();
+    stop_hart_if_panicked();
+
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
 
-    println!("h {}, regs {:?}", get_hartid(), *regs);
+    let kernel_thread_ptr = kernel_thread::get_current_kernel_thread();
+    let tf = (*kernel_thread_ptr).trapframe_ptr();
+    (*tf).pc = sepc as usize;
+    (*tf).regs = *regs;
 
-    // TODO: save trap registers into kernel thread struct
+    match scause.trap() {
+        STrap::Interrupt(int) => match int {
+            // software interrupt means it's machine-level-forwarded timer interrupt
+            s_csr::Interrupt::SupervisorSoft => {
+                handle_clock_interrupt();
 
-    // TODO: return either to main thread or back to process
-    loop {}
+                mark_interrupt_handler_exit();
+                exec::yield_kernel_thread_to_scheduler();
+            }
+            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
+            _ => println!("other kernel thread interrupt: {:?}", int),
+        },
+        STrap::Exception(exc) => {
+            // TODO: handle exceptions in kernel and user code differently
+            panic!(
+                "kernel thread exception occurred: {:?}, pc: {:x}",
+                exc, sepc
+            );
+        }
+    }
+
+    mark_interrupt_handler_exit();
+    restore_registers_and_sret(&(*tf).regs as *const _);
 }
 
 // TODO: make this work
 #[no_mangle]
 unsafe extern "C" fn new_raw_user_trap_handler(regs: *mut CPURegisters) -> ! {
+    mark_interrupt_handler_entry();
+    activate_kernel_interrupt_handler();
+    stop_hart_if_panicked();
+
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
 
-    println!("h {}, regs {:?}", get_hartid(), *regs);
+    // println!("h {}, regs {:?}", get_hartid(), *regs);
 
     let proc = process_kernel_thread::get_current_process_ptr();
     let tf = (*proc).trapframe_ptr();
     (*tf).pc = sepc as usize;
-    // FIXME:
-    // copy_registers(regs, tf);
+    (*tf).regs = *regs;
 
-    // TODO: return either to main thread or back to process
-    loop {}
+    // println!("h {}, scause {:?}", get_hartid(), scause.trap());
+
+    match scause.trap() {
+        STrap::Interrupt(int) => match int {
+            // software interrupt means it's machine-level-forwarded timer interrupt
+            s_csr::Interrupt::SupervisorSoft => {
+                handle_clock_interrupt();
+
+                // TODO: decide if we want to give up CPU now
+                mark_interrupt_handler_exit();
+                exec::switch_to_scheduler();
+            }
+            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
+            _ => println!("other user interrupt: {:?}", int),
+        },
+        STrap::Exception(exc) => match exc {
+            s_csr::Exception::UserEnvCall => {
+                // pc points at `ecall` instruction, but we want to return to the next instruction
+                (*tf).pc += 4;
+
+                // TODO: interrupts on?
+
+                handle_syscall(proc);
+            }
+            _ => {
+                exec::fault(exc);
+            }
+        },
+    }
+
+    mark_interrupt_handler_exit();
+    // FIXME: why can't this just be restore_registers_and_sret?
+    process_kernel_thread::switch_to_user_mode();
 }
 
 /// Gets called via assembly code if an interrupt occurs while running in U-mode
@@ -429,15 +477,10 @@ global_asm!(
 .align 4
 _supervisor_user_interrupt_handler:
 ",
-    // TODO: uncomment once working
-    // switch_to_trap_stack_and_push_registers_onto_stack!(),
-    // restore_kernel_gp!(),
-    // "call new_raw_user_trap_handler",
-    // "j _xut",
-    user_to_supervisor_switch!(),
-    "
-    call s_user_trap_handler
-    # s_user_trap_handler should never return but if it does, this will just loop forever
+    switch_to_trap_stack_and_push_registers_onto_stack!(),
+    restore_kernel_gp!(),
+    "call new_raw_user_trap_handler
+    # new_raw_user_trap_handler should never return but if it does, this will just loop forever
 _xut:
     j _xut
 "

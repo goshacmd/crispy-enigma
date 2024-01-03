@@ -128,105 +128,15 @@ impl CPURegisters {
 
 #[repr(C)]
 #[derive(Debug)]
-pub struct NewTrapframe {
+pub struct Trapframe {
     pub regs: CPURegisters,
     pub pc: usize,
 }
-impl NewTrapframe {
+impl Trapframe {
     pub fn with_pc_and_sp(pc: usize, sp: usize) -> Self {
         let mut regs = CPURegisters::empty();
         regs.sp = sp;
-        NewTrapframe { regs, pc }
-    }
-}
-
-/// Describes the registers of user process are preserved & restored when switching between user process and kernel interrupt handler
-#[repr(C)]
-#[derive(Debug)]
-pub struct Trapframe {
-    pub ra: usize,  // 0
-    pub sp: usize,  // 8
-    pub gp: usize,  // 16
-    pub tp: usize,  // 24
-    pub t0: usize,  // 32
-    pub t1: usize,  // 40
-    pub t2: usize,  // 48
-    pub s0: usize,  // 56
-    pub s1: usize,  // 64
-    pub a0: usize,  // 72
-    pub a1: usize,  // 80
-    pub a2: usize,  // 88
-    pub a3: usize,  // 96
-    pub a4: usize,  // 104
-    pub a5: usize,  // 112
-    pub a6: usize,  // 120
-    pub a7: usize,  // 128
-    pub s2: usize,  // 136
-    pub s3: usize,  // 144
-    pub s4: usize,  // 152
-    pub s5: usize,  // 160
-    pub s6: usize,  // 168
-    pub s7: usize,  // 176
-    pub s8: usize,  // 184
-    pub s9: usize,  // 192
-    pub s10: usize, // 200
-    pub s11: usize, // 208
-    pub t3: usize,  // 216
-    pub t4: usize,  // 224
-    pub t5: usize,  // 232
-    pub t6: usize,  // 240
-
-    pub pc: usize,               // 248
-    pub kernel_thread_sp: usize, // 256
-    pub hartid: usize,           // 264
-}
-impl Trapframe {
-    #[inline]
-    pub fn empty() -> Self {
-        Trapframe {
-            ra: 0,
-            sp: 0,
-            gp: 0,
-            tp: 0,
-            t0: 0,
-            t1: 0,
-            t2: 0,
-            s0: 0,
-            s1: 0,
-            a0: 0,
-            a1: 0,
-            a2: 0,
-            a3: 0,
-            a4: 0,
-            a5: 0,
-            a6: 0,
-            a7: 0,
-            s2: 0,
-            s3: 0,
-            s4: 0,
-            s5: 0,
-            s6: 0,
-            s7: 0,
-            s8: 0,
-            s9: 0,
-            s10: 0,
-            s11: 0,
-            t3: 0,
-            t4: 0,
-            t5: 0,
-            t6: 0,
-            pc: 0,
-            kernel_thread_sp: 0,
-            hartid: 0,
-        }
-    }
-
-    #[inline]
-    pub fn empty_with_pc_and_sp(pc: usize, sp: usize) -> Self {
-        let mut tf = Trapframe::empty();
-        tf.pc = pc;
-        tf.sp = sp;
-        tf
+        Trapframe { regs, pc }
     }
 }
 
@@ -407,105 +317,7 @@ macro_rules! restore_registers_from_stack {
     };
 }
 
-macro_rules! load_trapframe_addr_into_a0 {
-    () => {
-        // FIXME: use platform constant, somehow (procedural macro, maybe?)
-        r#"
-            li a0, 0x3000000000 // pointer to trapframe
-            ld a0, 0(a0) // load trapframe addr from pointer
-        "#
-    };
-}
-
-/// expects pointer to process trapframe as a0
-macro_rules! restore_user_registers_from_trapframe  {
-    () => {
-        r#"
-            ld ra, 0(a0)
-            ld sp, 8(a0)
-            ld gp, 16(a0)
-            ld tp, 24(a0)
-            ld t0, 32(a0)
-            ld t1, 40(a0)
-            ld t2, 48(a0)
-            ld s0, 56(a0)
-            ld s1, 64(a0)
-            ld a1, 80(a0)
-            ld a2, 88(a0)
-            ld a3, 96(a0)
-            ld a4, 104(a0)
-            ld a5, 112(a0)
-            ld a6, 120(a0)
-            ld a7, 128(a0)
-            ld s2, 136(a0)
-            ld s3, 144(a0)
-            ld s4, 152(a0)
-            ld s5, 160(a0)
-            ld s6, 168(a0)
-            ld s7, 176(a0)
-            ld s8, 184(a0)
-            ld s9, 192(a0)
-            ld s10, 200(a0)
-            ld s11, 208(a0)
-            ld t3, 216(a0)
-            ld t4, 224(a0)
-            ld t5, 232(a0)
-            ld t6, 240(a0)
-        
-            # do this last as a0 holds address to trapframe
-            ld a0, 72(a0)
-        "#
-    };
-}
-
-/// expects pointer to process trapframe as a0, and actual a0 value in sscratch
-macro_rules! save_user_registers_in_trapframe {
-    () => {
-        r#"
-            sd sp, 8(a0)
-            sd tp, 24(a0)
-
-            ld sp, 256(a0) # kernel thread sp
-            ld tp, 264(a0) # hartid
-
-            sd ra, 0(a0)
-            sd gp, 16(a0)
-            sd t0, 32(a0)
-            sd t1, 40(a0)
-            sd t2, 48(a0)
-            sd s0, 56(a0)
-            sd s1, 64(a0)
-            sd a1, 80(a0)
-            sd a2, 88(a0)
-            sd a3, 96(a0)
-            sd a4, 104(a0)
-            sd a5, 112(a0)
-            sd a6, 120(a0)
-            sd a7, 128(a0)
-            sd s2, 136(a0)
-            sd s3, 144(a0)
-            sd s4, 152(a0)
-            sd s5, 160(a0)
-            sd s6, 168(a0)
-            sd s7, 176(a0)
-            sd s8, 184(a0)
-            sd s9, 192(a0)
-            sd s10, 200(a0)
-            sd s11, 208(a0)
-            sd t3, 216(a0)
-            sd t4, 224(a0)
-            sd t5, 232(a0)
-            sd t6, 240(a0)
-
-            # save a0
-            csrr t0, sscratch
-            sd t0, 72(a0) # a0
-        "#
-    };
-}
-
-// TODO: handle the fact that `tp` register might have been changed by the user process
-// expects traphandler stack start address to be in `sscratch`
+// expects trap handler stack start address to be in `sscratch`, and an item on top of the stack to be a u64 hartid
 // TODO: how will this work with nested trap handlers? if sp is always reset
 macro_rules! switch_to_trap_stack_and_push_registers_onto_stack {
     () => {
@@ -567,36 +379,57 @@ macro_rules! switch_to_trap_stack_and_push_registers_onto_stack {
     };
 }
 
-// call this when switching from user mode to supervisor mode in an interrupt handler
-// FIXME: assumes user code does not override `tp`
-macro_rules! user_to_supervisor_switch {
-    () => {
-        concat!(
-            r#"
-                # save a0 as we'll now put trapframe addr into it
-                csrw sscratch, a0
-            "#,
-            $crate::exec::context_switch::load_trapframe_addr_into_a0!(),
-            $crate::exec::context_switch::save_user_registers_in_trapframe!(),
-            $crate::exec::context_switch::restore_kernel_gp!(),
-        )
-    };
+global_asm!(
+    "
+.global _restore_registers_and_sret
+_restore_registers_and_sret:
+    ld ra, 0(a0)
+    ld sp, 8(a0)
+    ld gp, 16(a0)
+    ld tp, 24(a0)
+    ld t0, 32(a0)
+    ld t1, 40(a0)
+    ld t2, 48(a0)
+    ld s0, 56(a0)
+    ld s1, 64(a0)
+    ld a1, 80(a0)
+    ld a2, 88(a0)
+    ld a3, 96(a0)
+    ld a4, 104(a0)
+    ld a5, 112(a0)
+    ld a6, 120(a0)
+    ld a7, 128(a0)
+    ld s2, 136(a0)
+    ld s3, 144(a0)
+    ld s4, 152(a0)
+    ld s5, 160(a0)
+    ld s6, 168(a0)
+    ld s7, 176(a0)
+    ld s8, 184(a0)
+    ld s9, 192(a0)
+    ld s10, 200(a0)
+    ld s11, 208(a0)
+    ld t3, 216(a0)
+    ld t4, 224(a0)
+    ld t5, 232(a0)
+    ld t6, 240(a0)
+
+    # do this last as a0 holds address to trapframe
+    ld a0, 72(a0)
+
+    sret
+"
+);
+extern "C" {
+    fn _restore_registers_and_sret(regs: *const CPURegisters) -> !;
 }
 
-// call this when switching to user mode - this will also sret so you need to make sure to set `sepc` and others
-macro_rules! supervisor_to_user_switch_and_sret {
-    () => {
-        concat!(
-            $crate::exec::context_switch::load_trapframe_addr_into_a0!(),
-            $crate::exec::context_switch::restore_user_registers_from_trapframe!(),
-            "sret"
-        )
-    };
+#[inline]
+pub unsafe fn restore_registers_and_sret(regs: *const CPURegisters) -> ! {
+    _restore_registers_and_sret(regs)
 }
 
 pub(crate) use {
-    load_trapframe_addr_into_a0, restore_kernel_gp, restore_registers_from_stack,
-    restore_user_registers_from_trapframe, save_registers_on_stack,
-    save_user_registers_in_trapframe, supervisor_to_user_switch_and_sret,
-    switch_to_trap_stack_and_push_registers_onto_stack, user_to_supervisor_switch,
+    restore_kernel_gp, restore_registers_from_stack, save_registers_on_stack,
+    switch_to_trap_stack_and_push_registers_onto_stack,
 };
