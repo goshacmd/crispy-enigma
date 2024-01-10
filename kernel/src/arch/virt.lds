@@ -12,7 +12,7 @@ PROVIDE(_max_hart_id = 4);
 
 MEMORY
 {
-  RAM (wxa) : ORIGIN = 0x80000000, LENGTH = 256M
+  RAM (wxa) : ORIGIN = 0x80000000, LENGTH = 10M
 }
 
 PHDRS
@@ -65,12 +65,7 @@ SECTIONS
 
   .heap (NOLOAD) : ALIGN(4K) {
     PROVIDE(_heap_start = .);
-    /* . = ABSOLUTE(_memory_end); */
-    . = _memory_end;
-    . = ALIGN(4K);
-    PROVIDE(_heap_end = .);
   } >RAM AT>RAM
 
   PROVIDE(_memory_start = ORIGIN(RAM));
-  PROVIDE(_memory_end = ORIGIN(RAM) + LENGTH(RAM) - 2M); /* FIXME: why does it not work without the subtraction? */
 }

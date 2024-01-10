@@ -1,5 +1,6 @@
 /// QEMU virtual machine is the only one supported
 pub mod QemuVirtMachine {
+    use crate::kernel::get_fdt;
     use crate::memory::{vm, PhysicalAddress, VirtualAddress};
 
     // TODO: query actual number of harts, somehow?
@@ -64,13 +65,7 @@ pub mod QemuVirtMachine {
     }
 
     pub fn ram_size() -> usize {
-        crate::kernel::get_fdt()
-            .memory()
-            .regions()
-            .nth(0)
-            .unwrap()
-            .size
-            .unwrap()
+        get_fdt().memory().regions().nth(0).unwrap().size.unwrap()
     }
 
     pub fn TEXT_END() -> PhysicalAddress {
@@ -96,15 +91,25 @@ pub mod QemuVirtMachine {
         }
     }
 
-    pub fn HEAP_START() -> PhysicalAddress {
+    pub fn heap_start() -> PhysicalAddress {
         PhysicalAddress::new(unsafe { _HEAP_START as usize })
     }
 
-    pub fn HEAP_END() -> PhysicalAddress {
-        PhysicalAddress::new(unsafe { _HEAP_END as usize })
+    pub fn heap_end() -> PhysicalAddress {
+        memory_end()
+    }
+
+    fn memory_start() -> PhysicalAddress {
+        PhysicalAddress::new(unsafe { _MEMORY_START as usize })
+    }
+
+    fn memory_end() -> PhysicalAddress {
+        // FIXME: why is subtracting 2mb seems to be needed?
+        memory_start().offset_by(ram_size() - 2 * 1024 * 1024)
     }
 
     extern "C" {
+        static _MEMORY_START: *mut u8;
         static _TEXT_END: *mut u8;
         static _STACK_START: *mut u8;
         static _STACK_END: *mut u8;
@@ -112,6 +117,5 @@ pub mod QemuVirtMachine {
         static _INTERRUPT_STACK_END: *mut u8;
         static _HART_INTERRUPT_STACK_SIZE: *mut u8;
         static _HEAP_START: *mut u8;
-        static _HEAP_END: *mut u8;
     }
 }

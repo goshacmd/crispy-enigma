@@ -61,8 +61,8 @@ _HART_INTERRUPT_STACK_SIZE: .dword _hart_interrupt_stack_size
 .global _HEAP_START
 _HEAP_START: .dword _heap_start
 
-.global _HEAP_END
-_HEAP_END: .dword _heap_end
+.global _MEMORY_START
+_MEMORY_START: .dword _memory_start
 "
 );
 

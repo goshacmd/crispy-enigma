@@ -182,7 +182,7 @@ impl KernelAddressSpace {
             .map_many_pages(
                 map_physical_addr(QemuVirtMachine::TEXT_END()).vpn(),
                 QemuVirtMachine::TEXT_END().ppn(),
-                pages_between(QemuVirtMachine::TEXT_END(), QemuVirtMachine::HEAP_END()),
+                pages_between(QemuVirtMachine::TEXT_END(), QemuVirtMachine::heap_end()),
                 Permissions::ReadWrite,
                 AccessControl::SupervisorOnly,
             )

@@ -87,16 +87,6 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     println!("kernel is booting, hart {}", hartid);
     println!("  UART initialized");
 
-    memory::phys::init();
-    let kmem_stats = memory::phys::stats();
-    println!(
-        "  kernel page table initialized, total pages: {}, physical memory {:#x} - {:#x}",
-        kmem_stats.num_pages, kmem_stats.phys_start, kmem_stats.phys_end,
-    );
-
-    kernel_allocator::init();
-    println!("  kernel heap initialized");
-
     // TODO: refactor fdt interfacing; also save the fdt for later use
     set_fdt(fdt_ptr, unsafe { fdt::Fdt::from_ptr(fdt_ptr) }.unwrap());
     let fdt = get_fdt();
@@ -108,6 +98,16 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
         mem_size / 1024 / 1024
     );
     println!("  FDT initialized");
+
+    memory::phys::init();
+    let kmem_stats = memory::phys::stats();
+    println!(
+        "  kernel page table initialized, total pages: {}, physical memory {:#x} - {:#x}",
+        kmem_stats.num_pages, kmem_stats.phys_start, kmem_stats.phys_end,
+    );
+
+    kernel_allocator::init();
+    println!("  kernel heap initialized");
 
     // TODO: use FDT to initialize devices instead of harcoding addresses, etc
 

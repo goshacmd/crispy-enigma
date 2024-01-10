@@ -2,7 +2,7 @@
 // TODO: heap allocator based on Allocator so that kernel can use the heap for its internal needs, too?
 
 use crate::arch::PAGE_SIZE;
-use crate::platform::QemuVirtMachine::{HEAP_END, HEAP_START};
+use crate::platform::QemuVirtMachine::{heap_end, heap_start};
 use crate::share::Global;
 
 use super::address::PhysicalAddress;
@@ -64,7 +64,7 @@ pub fn init() {
 
     let mut allocator = PhysicalPageAllocator::empty();
     // TODO: use `ram_size` instead
-    if let Err(err) = allocator.init(HEAP_START(), HEAP_END()) {
+    if let Err(err) = allocator.init(heap_start(), heap_end()) {
         panic!("kmem: {}", err);
     }
     PHYSICAL_PAGE_ALLOCATOR.init(allocator);
