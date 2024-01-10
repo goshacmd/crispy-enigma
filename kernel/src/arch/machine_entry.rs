@@ -66,6 +66,8 @@ _MEMORY_START: .dword _memory_start
 "
 );
 
+// TODO: machine interrupt handler (+ separate stack?) to let supervisor set & reset timer programmatically/on demand
+
 #[no_mangle]
 extern "C" fn _machine_start(hartid: u64, fdt: *const u8) -> ! {
     unsafe {
