@@ -244,6 +244,25 @@ fn stop_hart_if_panicked() {
     }
 }
 
+enum InterruptResult {
+    Handled,
+    Tick,
+}
+
+fn handle_interrupt(int: s_csr::Interrupt) -> InterruptResult {
+    match int {
+        // software interrupt means it's machine-level-forwarded timer interrupt
+        s_csr::Interrupt::SupervisorSoft => {
+            handle_clock_interrupt();
+            return InterruptResult::Tick;
+        }
+        s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
+        // TODO: better handling?
+        _ => println!("other interrupt: {:?}", int),
+    };
+    InterruptResult::Handled
+}
+
 // TODO: handle stack exceptions in s-mode (trap handler itself pushes to stack rn... so that won't work)
 //       a better idea to handle that would for kernel processes (other than scheduler):
 //       1) save registers to trap frame, not stack + 2) use separate stack (per hart?) for interrupt handler
@@ -268,13 +287,9 @@ extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
     // TODO: print helpful info in case of kernel exceptions
 
     match scause.trap() {
-        STrap::Interrupt(int) => match int {
-            // software interrupt means it's machine-level-forwarded timer interrupt
-            s_csr::Interrupt::SupervisorSoft => {
-                handle_clock_interrupt();
-            }
-            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
-            _ => println!("other kernel interrupt: {:?}", int),
+        STrap::Interrupt(int) => match handle_interrupt(int) {
+            InterruptResult::Handled => {}
+            InterruptResult::Tick => {}
         },
         STrap::Exception(exc) => {
             // TODO: handle exceptions in kernel and user code differently
@@ -307,16 +322,12 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
     (*tf).regs = *regs;
 
     match scause.trap() {
-        STrap::Interrupt(int) => match int {
-            // software interrupt means it's machine-level-forwarded timer interrupt
-            s_csr::Interrupt::SupervisorSoft => {
-                handle_clock_interrupt();
-
+        STrap::Interrupt(int) => match handle_interrupt(int) {
+            InterruptResult::Handled => {}
+            InterruptResult::Tick => {
                 mark_interrupt_handler_exit();
                 exec::yield_kernel_thread_to_scheduler();
             }
-            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
-            _ => println!("other kernel thread interrupt: {:?}", int),
         },
         STrap::Exception(exc) => {
             // TODO: handle exceptions in kernel and user code differently
@@ -349,17 +360,13 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
     (*tf).regs = *regs;
 
     match scause.trap() {
-        STrap::Interrupt(int) => match int {
-            // software interrupt means it's machine-level-forwarded timer interrupt
-            s_csr::Interrupt::SupervisorSoft => {
-                handle_clock_interrupt();
-
+        STrap::Interrupt(int) => match handle_interrupt(int) {
+            InterruptResult::Handled => {}
+            InterruptResult::Tick => {
                 // TODO: decide if we want to give up CPU now
                 mark_interrupt_handler_exit();
                 exec::switch_to_scheduler();
             }
-            s_csr::Interrupt::SupervisorExternal => handle_device_interrupt(),
-            _ => println!("other user interrupt: {:?}", int),
         },
         STrap::Exception(exc) => match exc {
             s_csr::Exception::UserEnvCall => {
