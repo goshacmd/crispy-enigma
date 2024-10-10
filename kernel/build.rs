@@ -1,4 +1,4 @@
-#![feature(new_uninit)]
+#![feature(new_zeroed_alloc)]
 
 use std::{env, fs};
 
