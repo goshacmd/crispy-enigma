@@ -45,7 +45,7 @@ impl LinkedListAllocator {
         let entry_start_ptr = self.base_addr.as_byte_ptr_mut();
         let size = self.end_addr - self.base_addr;
         let chunk = unsafe { slice::from_raw_parts_mut(entry_start_ptr, size) };
-        self.free_chunk(chunk, unsafe { Layout::from_size_align_unchecked(size, 0) });
+        self.free_chunk(chunk, unsafe { Layout::from_size_align_unchecked(size, 2) });
     }
 
     pub fn get_free_byte_count(&self) -> usize {
