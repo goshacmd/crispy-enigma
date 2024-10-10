@@ -1,6 +1,6 @@
 // FIXME: get rid of this once user programs can be loaded from ELF on disk
 
-use crate::memory::PhysicalAddress;
+use crate::memory::{vm::PhysicalBuf, PhysicalAddress};
 
 macro_rules! syscall_print {
         ($x:expr) => {
@@ -41,11 +41,11 @@ mod test_program1 {
     }
 }
 
-pub fn load_test_program1() -> (PhysicalAddress, usize) {
+pub fn load_test_program1() -> PhysicalBuf<'static> {
     let program_addr = PhysicalAddress::new(test_program1::test_program1 as usize);
     let program_size = TEST_PROGRAM_SIZE;
 
-    (program_addr, program_size)
+    PhysicalBuf::from_start_addr_and_len(program_addr, program_size)
 }
 
 mod test_program2 {
@@ -72,9 +72,9 @@ mod test_program2 {
     }
 }
 
-pub fn load_test_program2() -> (PhysicalAddress, usize) {
+pub fn load_test_program2() -> PhysicalBuf<'static> {
     let program_addr = PhysicalAddress::new(test_program2::test_program2 as usize);
     let program_size = TEST_PROGRAM_SIZE;
 
-    (program_addr, program_size)
+    PhysicalBuf::from_start_addr_and_len(program_addr, program_size)
 }

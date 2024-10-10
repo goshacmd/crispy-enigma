@@ -29,14 +29,14 @@ pub fn init() {
     SCHEDULER.init(scheduler);
     let scheduler = get_scheduler();
 
-    let (test_program_addr1, test_program_size1) = program_loader::load_test_program1();
+    let test_program1_buf = program_loader::load_test_program1();
     scheduler
-        .add_process(create_process(test_program_addr1, test_program_size1))
+        .add_process(create_process(test_program1_buf))
         .expect("could not schedule test program 1");
 
-    let (test_program_addr2, test_program_size2) = program_loader::load_test_program2();
+    let test_program2_buf = program_loader::load_test_program2();
     scheduler
-        .add_process(create_process(test_program_addr2, test_program_size2))
+        .add_process(create_process(test_program2_buf))
         .expect("could not schedule test program 2");
 }
 

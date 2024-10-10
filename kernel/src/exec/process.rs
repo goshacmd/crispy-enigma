@@ -85,8 +85,7 @@ impl Drop for Process {
 }
 
 // TODO: clean up memory if any stage of process creation fails
-pub fn create_process(program_addr: PhysicalAddress, program_size: usize) -> Process {
-    let program_code_buf = vm::PhysicalBuf::from_start_addr_and_len(program_addr, program_size);
+pub fn create_process(program_code_buf: vm::PhysicalBuf<'_>) -> Process {
     let program = vm::Program::new(program_code_buf);
     let memory = vm::ProcessVirtualMemory::new_with_program(program)
         .expect("could not allocate memory for the process");
