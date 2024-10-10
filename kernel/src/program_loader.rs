@@ -28,7 +28,7 @@ mod test_program1 {
                 x += 1;
 
                 if x % 500000000 == 0 {
-                    (800 as *mut u8).write(1);
+                    (800 as *mut u8).write(1); // this _should_ raise an exception and kill the process
                     break;
                 }
 
