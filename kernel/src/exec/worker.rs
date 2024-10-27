@@ -9,7 +9,7 @@ use crossbeam::queue::ArrayQueue;
 
 use crate::arch::get_hartid;
 use crate::disk::disk_response_task;
-use crate::time::sleep;
+use crate::time::{sleep, Duration, Instant};
 
 use rrosfs::FsApi;
 
@@ -149,7 +149,7 @@ pub fn worker_thread() -> ! {
 async fn task1() {
     for i in 0..100 {
         println!("i {} * 10 sec", i);
-        sleep(10).await;
+        sleep(Duration::from_secs(10)).await;
     }
 }
 
