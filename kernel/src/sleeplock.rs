@@ -123,9 +123,10 @@ impl Sleepers {
     }
 
     fn add_waker(&self, waker: &Waker) {
-        let waker_ptr = waker as *const _;
         let current_execution_context = ExecutionContext::AsyncTask(waker);
-        self.contexts.push(current_execution_context);
+        if self.contexts.push(current_execution_context).is_err() {
+            panic!("sleeper waker queue full");
+        }
     }
 }
 
