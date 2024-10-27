@@ -1,20 +1,18 @@
+use alloc::{collections::BTreeMap, vec::Vec};
 use core::future::Future;
 use core::ops::Add;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use core::task::{Context, Poll};
-use futures_util::task::AtomicWaker;
+use core::task::{Context, Poll, Waker};
 
 use crate::arch::machine_entry::TICKS_PER_SEC;
+use crate::spinlock::Spinlock;
 
 static TICKS: AtomicUsize = AtomicUsize::new(0);
 
 pub fn record_tick_in_interrupt() {
     TICKS.fetch_add(1, Ordering::SeqCst);
 
-    // TODO: smarter implementation that takes wait time into account?
-    if let Some(waker) = TICK_WAKER.take() {
-        waker.wake();
-    }
+    sleep_reactor();
 }
 
 #[repr(transparent)]
@@ -49,7 +47,20 @@ impl Duration {
     }
 }
 
-static TICK_WAKER: AtomicWaker = AtomicWaker::new();
+// TODO: restructure to require less allocations
+static WAKE_TIMES: Spinlock<BTreeMap<Instant, Vec<Waker>>> =
+    Spinlock::new(BTreeMap::new(), "WAKE_TIMES");
+
+fn sleep_reactor() {
+    let mut wake_times = WAKE_TIMES.lock();
+    while let Some(entry) = wake_times.first_entry() {
+        if *entry.key() <= Instant::now() {
+            entry.remove().into_iter().for_each(Waker::wake);
+        } else {
+            break;
+        }
+    }
+}
 
 struct SleepFuture {
     end: Instant,
@@ -61,7 +72,9 @@ impl Future for SleepFuture {
         if Instant::now() >= self.end {
             Poll::Ready(())
         } else {
-            TICK_WAKER.register(cx.waker());
+            let mut wake_times = WAKE_TIMES.lock();
+            let wakers_vec = wake_times.entry(self.end).or_default();
+            wakers_vec.push(cx.waker().clone());
             Poll::Pending
         }
     }
