@@ -12,7 +12,7 @@ static TICKS: AtomicUsize = AtomicUsize::new(0);
 pub fn record_tick_in_interrupt() {
     TICKS.fetch_add(1, Ordering::SeqCst);
 
-    sleep_reactor();
+    reactor();
 }
 
 #[repr(transparent)]
@@ -51,7 +51,7 @@ impl Duration {
 static WAKE_TIMES: Spinlock<BTreeMap<Instant, Vec<Waker>>> =
     Spinlock::new(BTreeMap::new(), "WAKE_TIMES");
 
-fn sleep_reactor() {
+fn reactor() {
     let mut wake_times = WAKE_TIMES.lock();
     while let Some(entry) = wake_times.first_entry() {
         if *entry.key() <= Instant::now() {

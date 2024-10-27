@@ -8,11 +8,11 @@
 //       see also: https://github.com/emk/toyos-rs/blob/master/src/arch/x86_64/serial.rs
 
 use bit_field::BitField;
+use crossbeam::queue::SegQueue;
 
-use crate::console;
 use crate::memory::PhysicalAddress;
 use crate::platform::QemuVirtMachine::resolve_mmio_addr;
-use crate::trap;
+use crate::{console, trap};
 
 const LCR: usize = 3; // line control register
 const LCR_EIGHT_BITS: u8 = 0b11;
@@ -30,12 +30,16 @@ const LSR_TRANSMIT_HOLDING_EMPTY_BIT: usize = 5;
 
 pub struct Uart {
     base_address: PhysicalAddress,
+    char_queue: SegQueue<char>, // TODO: fixed-size queue instead to avoid allocations
 }
 
 impl Uart {
     /// UART is memory-mapped, accepts base address of UART device in memory
     pub fn init(base_address: PhysicalAddress) -> Uart {
-        let uart = Uart { base_address };
+        let uart = Uart {
+            base_address,
+            char_queue: SegQueue::new(),
+        };
         uart.init_self();
         uart
     }
@@ -112,13 +116,9 @@ impl Uart {
 
     pub fn handle_interrupt(&self) {
         while let Some(ch) = self.getc() {
-            // TODO: handle new char
+            console::add_char_to_queue(ch);
             // TODO: avoid entangling with console
-            {
-                console::get().lock().receive_uart_char(ch)
-            }
         }
-        // TODO: notify console?
     }
 
     // TODO: read input

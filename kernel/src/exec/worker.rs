@@ -8,6 +8,7 @@ use core::task::{Context, Poll, Waker};
 use crossbeam::queue::ArrayQueue;
 
 use crate::arch::get_hartid;
+use crate::console::console_echo_task;
 use crate::disk::disk_response_task;
 use crate::time::{sleep, Duration, Instant};
 
@@ -137,6 +138,7 @@ pub fn worker_thread() -> ! {
     println!("worker on hart {}", get_hartid()); // FIXME
 
     let mut executor = Executor::new();
+    executor.spawn(WorkerTask::new(console_echo_task()));
     executor.spawn(WorkerTask::new(disk_response_task()));
     executor.spawn(WorkerTask::new(task1()));
     executor.spawn(WorkerTask::new(task2()));

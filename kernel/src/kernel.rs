@@ -44,7 +44,8 @@ pub fn get_uart() -> &'static Uart {
 
 // TODO: handle similarly to disk interrupts (queue, stream, async task, all that)
 pub fn handle_uart0_interrupt() {
-    get_uart().handle_interrupt()
+    get_uart().handle_interrupt();
+    console::reactor();
 }
 // FIXME: interrupt handlers should be lock free to avoid deadlock
 pub fn handle_virtio0_interrupt() {
@@ -107,6 +108,7 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     );
 
     kernel_allocator::init();
+    console::finish_init();
     println!("  kernel heap initialized");
 
     // TODO: use FDT to initialize devices instead of harcoding addresses, etc
