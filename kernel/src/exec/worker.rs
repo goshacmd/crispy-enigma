@@ -48,6 +48,7 @@ impl WorkerTask {
     }
 }
 
+// TODO: prevent double `wake` call from adding the task to the queue twice
 struct WorkerTaskWaker {
     task_id: WorkerTaskId,
     task_queue: Arc<ArrayQueue<WorkerTaskId>>,
