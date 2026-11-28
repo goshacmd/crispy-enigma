@@ -290,8 +290,6 @@ macro_rules! switch_to_trap_stack_and_push_registers_onto_stack {
             # restore sscratch
             addi a1, sp, 256
             csrw sscratch, a1
-
-            addi sp, sp, -8
         "#
     };
 }
