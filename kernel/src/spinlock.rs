@@ -2,7 +2,7 @@
 
 use core::cell::{Cell, UnsafeCell};
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::arch::get_hartid;
 use crate::trap;
@@ -79,11 +79,37 @@ impl<T: core::fmt::Display> core::fmt::Display for SpinlockGuard<'_, T> {
     }
 }
 
+struct AtomicOptionalHartId {
+    inner: AtomicU8,
+}
+
+impl AtomicOptionalHartId {
+    const NO_HART: u8 = u8::MAX;
+
+    const fn new() -> Self {
+        AtomicOptionalHartId {
+            inner: AtomicU8::new(Self::NO_HART),
+        }
+    }
+
+    fn is_hart(&self, hartid: u8) -> bool {
+        self.inner.load(Ordering::Relaxed) == hartid
+    }
+
+    fn store(&self, hartid: u8) {
+        self.inner.store(hartid, Ordering::Relaxed);
+    }
+
+    fn clear(&self) {
+        self.inner.store(Self::NO_HART, Ordering::Relaxed);
+    }
+}
+
 // TODO: make private
 struct RawSpinlock {
     name: &'static str,
     locked: AtomicBool,
-    holding_hartid: Cell<Option<u8>>,
+    holding_hartid: AtomicOptionalHartId,
     pause_guard: Cell<Option<trap::InterruptPauseGuard>>,
 }
 
@@ -92,13 +118,13 @@ impl RawSpinlock {
         RawSpinlock {
             name,
             locked: AtomicBool::new(false),
-            holding_hartid: Cell::new(None),
+            holding_hartid: AtomicOptionalHartId::new(),
             pause_guard: Cell::new(None),
         }
     }
 
     fn is_holding(&self) -> bool {
-        self.locked.load(Ordering::Relaxed) && self.holding_hartid.get() == Some(get_hartid())
+        self.locked.load(Ordering::Relaxed) && self.holding_hartid.is_hart(get_hartid())
     }
 
     pub fn try_acquire(&self) -> bool {
@@ -117,7 +143,7 @@ impl RawSpinlock {
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Acquire)
             == Ok(false)
         {
-            self.holding_hartid.set(Some(get_hartid()));
+            self.holding_hartid.store(get_hartid());
             self.pause_guard.set(Some(pause_guard));
             true
         } else {
@@ -143,7 +169,7 @@ impl RawSpinlock {
             != Ok(false)
         {}
 
-        self.holding_hartid.set(Some(get_hartid()));
+        self.holding_hartid.store(get_hartid());
         self.pause_guard.set(Some(pause_guard));
     }
 
@@ -152,7 +178,7 @@ impl RawSpinlock {
             panic!("release: not holding");
         }
 
-        self.holding_hartid.set(None);
+        self.holding_hartid.clear();
         let pause_guard = self.pause_guard.take();
 
         self.locked.store(false, Ordering::Release);
