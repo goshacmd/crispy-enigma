@@ -42,6 +42,7 @@ _spin:
 global_asm!(
     "
 .section .rodata
+.balign 8
 
 .global _TEXT_END
 _TEXT_END: .dword _text_end
