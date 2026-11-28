@@ -1,0 +1,4 @@
+- [ ] `HartId` newtype
+- [ ] testing infra
+- [ ] split off crates
+- [ ] HAL
