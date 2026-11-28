@@ -1,7 +1,10 @@
+cargo-features = ["per-package-target"]
+
 [package]
 name = "kernel"
 version = "0.1.0"
 edition = "2021"
+default-target = "riscv64gc-unknown-none-elf"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -19,14 +22,14 @@ panic = "abort"
 # test = false
 
 [build-dependencies]
-rrosfs = { path = "../../rrosfs" }
+rrosfs.workspace = true
 bit_field = "0.10"
 tokio-test = "*"
 
 [dependencies]
 bit_field = "0.10"
-rrosfs = { path = "../../rrosfs" }
 fdt = "0.1"
+rrosfs.workspace = true
 
 [dependencies.num-traits]
 version = "0.2"

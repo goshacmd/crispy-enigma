@@ -23,3 +23,6 @@ run_console:
 
 disasm:
 	llvm-objdump --demangle --disassemble-all target/riscv64gc-unknown-none-elf/debug/kernel
+
+test_crates:
+	cargo test --workspace --exclude kernel

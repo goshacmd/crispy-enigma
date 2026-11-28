@@ -1,5 +1,2 @@
-[build]
-target = "riscv64gc-unknown-none-elf"
-
 [target.riscv64gc-unknown-none-elf]
 runner = "make run_built"

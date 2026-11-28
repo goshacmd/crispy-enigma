@@ -1,3 +1,7 @@
 [workspace]
-members = ["kernel"]
+members = ["kernel", "crates/*"]
+default-members = ["kernel"]
 resolver = "2"
+
+[workspace.dependencies]
+rrosfs = { path = "crates/rrosfs" }
