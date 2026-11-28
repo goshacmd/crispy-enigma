@@ -338,7 +338,7 @@ impl MemorySegment {
     fn end_virt_addr(&self) -> VirtualAddress {
         self.start_vpn
             .to_address()
-            .offset_by(PAGE_SIZE * self.pages - 1)
+            .offset_by(PAGE_SIZE * self.pages)
     }
 }
 
