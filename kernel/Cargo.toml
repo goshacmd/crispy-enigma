@@ -12,12 +12,6 @@ default-target = "riscv64gc-unknown-none-elf"
 name = "kernel"
 test = false
 
-[profile.dev]
-panic = "abort"
-
-[profile.release]
-panic = "abort"
-
 # [lib]
 # test = false
 
