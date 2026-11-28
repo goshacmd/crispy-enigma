@@ -2,3 +2,6 @@
 - [ ] testing infra
 - [ ] split off crates
 - [ ] HAL
+- [ ] miri?
+- [ ] get_set_bit
+- [ ] warnings
