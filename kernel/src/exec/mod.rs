@@ -1,6 +1,6 @@
 use crate::program_loader;
 use crate::riscv::s_csr::Exception as CPUException;
-use crate::share::Global;
+use crate::share::{hart_local, Global};
 
 pub mod context_switch;
 mod hart_exec_state;
@@ -24,7 +24,13 @@ fn get_scheduler() -> &'static RoundRobinScheduler {
     SCHEDULER.get()
 }
 
-pub fn init() {
+hart_local! {
+    static ref HART: Hart = Hart::new();
+}
+
+pub fn init_hart() {}
+
+pub fn init_scheduler() {
     let scheduler = RoundRobinScheduler::new();
     SCHEDULER.init(scheduler);
     let scheduler = get_scheduler();
@@ -72,4 +78,27 @@ pub fn fault(exception: CPUException) -> ! {
     // will never return
     println!("zombie");
     loop {}
+}
+
+pub fn get_hart() -> &'static Hart {
+    HART.get()
+}
+
+pub struct Hart {}
+impl Hart {
+    const fn new() -> Self {
+        Hart {}
+    }
+
+    pub fn is_in_interrupt_handler(&self) -> bool {
+        hart_exec_state::is_in_interrupt_handler()
+    }
+
+    pub fn mark_interrupt_handler_entry(&self) {
+        hart_exec_state::mark_interrupt_handler_entry();
+    }
+
+    pub fn mark_interrupt_handler_exit(&self) {
+        hart_exec_state::mark_interrupt_handler_exit();
+    }
 }

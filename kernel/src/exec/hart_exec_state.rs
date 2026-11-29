@@ -1,5 +1,6 @@
 use core::cell::UnsafeCell;
 use core::mem;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
 use crate::share::hart_local;
@@ -139,12 +140,14 @@ struct HartExecutionState {
     current: InterThreadCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: SchedulerThread,
+    is_in_interrupt_handler: AtomicBool,
 }
 impl HartExecutionState {
     const fn new() -> Self {
         HartExecutionState {
             current: InterThreadCell::new(CurrentExecutionState::Scheduler),
             scheduler_thread: SchedulerThread::new(),
+            is_in_interrupt_handler: AtomicBool::new(false),
         }
     }
 
@@ -542,4 +545,25 @@ hart_local! {
 #[inline]
 fn get_current_hart_exec_state() -> &'static HartExecutionState {
     &HART_EXECUTION_STATE.get()
+}
+
+#[inline]
+pub fn is_in_interrupt_handler() -> bool {
+    get_current_hart_exec_state()
+        .is_in_interrupt_handler
+        .load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn mark_interrupt_handler_entry() {
+    get_current_hart_exec_state()
+        .is_in_interrupt_handler
+        .store(true, Ordering::Release);
+}
+
+#[inline]
+pub fn mark_interrupt_handler_exit() {
+    get_current_hart_exec_state()
+        .is_in_interrupt_handler
+        .store(false, Ordering::Release);
 }

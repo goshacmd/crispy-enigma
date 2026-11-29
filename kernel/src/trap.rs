@@ -1,7 +1,6 @@
 //! Supervisor mode trap handling
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::arch::get_hartid;
 use crate::device::plic;
@@ -11,7 +10,7 @@ use crate::exec::context_switch::{
 };
 use crate::exec::kernel_thread;
 use crate::exec::{
-    self, current_thread, process_kernel_thread,
+    self, current_thread, get_hart, process_kernel_thread,
     syscall::{handle_syscall, SyscallOutcome},
 };
 use crate::kernel::{handle_uart0_interrupt, handle_virtio0_interrupt};
@@ -21,7 +20,6 @@ use crate::riscv::{
     m_csr::{TrapMode, Tvec},
     s_csr::{self, STrap},
 };
-use crate::share::hart_local;
 use crate::time::record_tick_in_interrupt;
 
 pub fn init() {}
@@ -116,27 +114,6 @@ where
     ret
 }
 
-hart_local! {
-    static ref IS_IN_INTERRUPT_HANDLER: AtomicBool = AtomicBool::new(false);
-}
-
-#[inline]
-fn is_in_interrupt_handler() -> bool {
-    IS_IN_INTERRUPT_HANDLER.get().load(Ordering::Acquire)
-}
-
-#[inline]
-fn mark_interrupt_handler_entry() {
-    IS_IN_INTERRUPT_HANDLER.get().store(true, Ordering::Release);
-}
-
-#[inline]
-fn mark_interrupt_handler_exit() {
-    IS_IN_INTERRUPT_HANDLER
-        .get()
-        .store(false, Ordering::Release);
-}
-
 /// Preempts interrupts until it's dropped.
 /// Aware of whether it was created in an interrupt handler or not so that the matching unpause is not performed if the pause was not actually performed
 /// (as is the case inside interrupt handlers - we don't want to accidentally enable interrupts while inside an interrupt handler)
@@ -146,7 +123,7 @@ pub struct InterruptPauseGuard {
 // TODO: ideally should disallow automatic `Drop` so that unpause is always done manually
 impl InterruptPauseGuard {
     fn new() -> Self {
-        let created_while_in_interrupt_handler = is_in_interrupt_handler();
+        let created_while_in_interrupt_handler = get_hart().is_in_interrupt_handler();
         InterruptPauseGuard {
             created_while_in_interrupt_handler,
         }
@@ -277,7 +254,7 @@ fn handle_interrupt(int: s_csr::Interrupt) -> InterruptResult {
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
 extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
-    mark_interrupt_handler_entry();
+    get_hart().mark_interrupt_handler_entry();
 
     stop_hart_if_panicked();
 
@@ -303,7 +280,7 @@ extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
         }
     }
 
-    mark_interrupt_handler_exit();
+    get_hart().mark_interrupt_handler_exit();
     unsafe {
         restore_kernel_registers_and_sret(regs);
     }
@@ -311,7 +288,7 @@ extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
 
 #[no_mangle]
 unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
-    mark_interrupt_handler_entry();
+    get_hart().mark_interrupt_handler_entry();
     activate_kernel_interrupt_handler();
     stop_hart_if_panicked();
 
@@ -328,7 +305,7 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
         STrap::Interrupt(int) => match handle_interrupt(int) {
             InterruptResult::Handled => {}
             InterruptResult::Tick => {
-                mark_interrupt_handler_exit();
+                get_hart().mark_interrupt_handler_exit();
                 exec::yield_kernel_thread_to_scheduler();
             }
         },
@@ -341,7 +318,7 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
         }
     }
 
-    mark_interrupt_handler_exit();
+    get_hart().mark_interrupt_handler_exit();
     // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
     // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
     kernel_thread::switch_to_kernel_thread_first_time();
@@ -349,7 +326,7 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
 
 #[no_mangle]
 unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
-    mark_interrupt_handler_entry();
+    get_hart().mark_interrupt_handler_entry();
     activate_kernel_interrupt_handler();
     stop_hart_if_panicked();
 
@@ -367,7 +344,7 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
             InterruptResult::Handled => {}
             InterruptResult::Tick => {
                 // TODO: decide if we want to give up CPU now
-                mark_interrupt_handler_exit();
+                get_hart().mark_interrupt_handler_exit();
                 exec::switch_to_scheduler();
             }
         },
@@ -381,19 +358,19 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
                 match handle_syscall(proc) {
                     SyscallOutcome::Proceed => {}
                     SyscallOutcome::Exit(exit_code) => {
-                        mark_interrupt_handler_exit();
+                        get_hart().mark_interrupt_handler_exit();
                         exec::exit(exit_code)
                     }
                 }
             }
             _ => {
-                mark_interrupt_handler_exit();
+                get_hart().mark_interrupt_handler_exit();
                 exec::fault(exc);
             }
         },
     }
 
-    mark_interrupt_handler_exit();
+    get_hart().mark_interrupt_handler_exit();
     // FIXME: why can't this just be restore_kernel_registers_and_sret?
     process_kernel_thread::switch_to_user_mode();
 }

@@ -118,6 +118,8 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     // memory::vm::print_kernel_debug_info();
     println!("  virtual memory initialized, switched to virtual addresses");
 
+    exec::init_hart();
+
     trap::init();
     trap::init_hart();
     println!("  traps initialized");
@@ -132,7 +134,7 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     );
     disk::init_disk(virtio_blk);
 
-    exec::init();
+    exec::init_scheduler();
     println!("  process scheduler initialized");
 
     main_hart_signal_init_done();
@@ -144,6 +146,7 @@ fn non_boot_hart_init(hartid: u8) {
     println!("hart {} starting", hartid);
 
     memory::vm::init_hart();
+    exec::init_hart();
     trap::init_hart();
     plic::init_hart();
 
