@@ -118,9 +118,7 @@ impl Hart {
         match outcome {
             ExeKernelThreadTrapOutcome::YieldToScheduler => {
                 self.execution_state.mark_interrupt_handler_exit();
-                unsafe {
-                    kernel_thread::switch_to_scheduler_thread();
-                }
+                kernel_thread::switch_to_scheduler_thread();
             }
             ExeKernelThreadTrapOutcome::SwitchKernelThreadFirstTime => {
                 self.execution_state.mark_interrupt_handler_exit();
@@ -146,37 +144,29 @@ impl Hart {
             }
             ExeUserTrapOutcome::ExitProcess(exit_code) => {
                 self.execution_state.mark_interrupt_handler_exit();
-                Self::exit_process(exit_code);
+                // TODO: clean up process memory
+                // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+                process_kernel_thread::switch_to_main(ProcessPollResult::Completed(exit_code));
+                #[allow(unreachable_code)]
+                {
+                    unreachable!("zombie");
+                }
             }
             ExeUserTrapOutcome::FaultProcess(exception) => {
                 self.execution_state.mark_interrupt_handler_exit();
-                Self::fault_process(exception);
+                // TODO: clean up process memory
+                // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+                process_kernel_thread::switch_to_main(ProcessPollResult::Failed(exception));
+                #[allow(unreachable_code)]
+                {
+                    unreachable!("zombie");
+                }
             }
             ExeUserTrapOutcome::SwitchToUser => {
                 self.execution_state.mark_interrupt_handler_exit();
                 // FIXME: why can't this just be restore_kernel_registers_and_sret?
                 process_kernel_thread::switch_to_user_mode();
             }
-        }
-    }
-
-    unsafe fn exit_process(exit_code: usize) -> ! {
-        // TODO: clean up process memory
-        // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-        process_kernel_thread::switch_to_main(ProcessPollResult::Completed(exit_code));
-        #[allow(unreachable_code)]
-        {
-            unreachable!("zombie");
-        }
-    }
-
-    unsafe fn fault_process(exception: CPUException) -> ! {
-        // TODO: clean up process memory
-        // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-        process_kernel_thread::switch_to_main(ProcessPollResult::Failed(exception));
-        #[allow(unreachable_code)]
-        {
-            unreachable!("zombie");
         }
     }
 
