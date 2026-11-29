@@ -72,10 +72,15 @@ pub enum ExeUserTrapOutcome {
     SwitchToUser,
 }
 
-pub struct Hart {}
+pub struct Hart {
+    // make hart struct non-send and non-sync
+    _phantom: core::marker::PhantomData<*const ()>,
+}
 impl Hart {
     const fn new() -> Self {
-        Hart {}
+        Hart {
+            _phantom: core::marker::PhantomData,
+        }
     }
 
     pub fn is_in_interrupt_handler(&self) -> bool {

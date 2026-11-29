@@ -34,14 +34,15 @@ impl<T: Sync> Global<T> {
 unsafe impl<T: Sync> Sync for Global<T> {}
 
 /// Values that are local to hart
-pub struct HartLocal<T: Sync> {
+pub struct HartLocal<T> {
     pub values: [T; HARTS], // only `pub` so that the macro will work
 }
-impl<T: Sync> HartLocal<T> {
+impl<T> HartLocal<T> {
     pub fn get(&self) -> &T {
         &self.values[get_hartid() as usize]
     }
 }
+unsafe impl<T> Sync for HartLocal<T> {}
 // TODO: make this more flexible wrt `HARTS`/repetition/dynamically queried number of harts
 macro_rules! hart_local {
     (static ref $N:ident : $T:ty = $e:expr;) => {
