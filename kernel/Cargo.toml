@@ -29,11 +29,6 @@ rrosfs.workspace = true
 version = "0.2"
 default-features = false
 
-[dependencies.bitvec]
-version = "1.0"
-default-features = false
-features = ["atomic", "alloc"]
-
 [dependencies.crossbeam]
 version = "0.8"
 default-features = false
