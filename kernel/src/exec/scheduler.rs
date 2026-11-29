@@ -83,7 +83,11 @@ impl RoundRobinScheduler {
             if hartid == 0 {
                 trap::interrupts_on();
                 let mut worker_thread = self.worker_thread.lock();
-                scheduler_thread::run_worker_thread_for_timeslice(&mut *worker_thread as *mut _);
+                unsafe {
+                    scheduler_thread::run_worker_thread_for_timeslice(
+                        &mut *worker_thread as *mut _,
+                    );
+                }
             }
 
             trap::interrupts_on();
@@ -108,7 +112,8 @@ impl RoundRobinScheduler {
                     process.status = ProcessStatus::Running;
                     // process is borrowed mutably, but this is okay because
                     // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                    let poll_value = scheduler_thread::run_process_for_timeslice(process);
+                    let poll_value =
+                        unsafe { scheduler_thread::run_process_for_timeslice(process) };
 
                     // println!("[hart {}] ran pid={}", hartid, process.pid);
 

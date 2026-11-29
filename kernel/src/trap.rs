@@ -252,7 +252,7 @@ fn handle_interrupt(int: s_csr::Interrupt) -> InterruptResult {
 
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
-extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
+unsafe extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
     get_hart().in_kernel_trap_handler_and_switch(|| {
         // no need to activate kernel trap handler
 

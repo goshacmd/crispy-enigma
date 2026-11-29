@@ -355,7 +355,7 @@ pub mod scheduler_thread {
         hart_exec.pop_kernel_thread();
     }
 
-    pub(in super::super) fn run_process_for_timeslice(
+    pub(in super::super) unsafe fn run_process_for_timeslice(
         process_ptr: *mut Process,
     ) -> ProcessPollResult {
         interrupts_off();
@@ -373,7 +373,9 @@ pub mod scheduler_thread {
         })
     }
 
-    pub(in super::super) fn run_worker_thread_for_timeslice(kernel_thread_ptr: *mut KernelThread) {
+    pub(in super::super) unsafe fn run_worker_thread_for_timeslice(
+        kernel_thread_ptr: *mut KernelThread,
+    ) {
         interrupts_off();
 
         // TODO: is this needed in case of worker threads?
@@ -386,7 +388,7 @@ pub mod scheduler_thread {
         });
 
         with_kernel_thread(kernel_thread_ptr, || {
-            unsafe { switch_to_kernel_thread() };
+            switch_to_kernel_thread();
         })
     }
 }
@@ -424,7 +426,7 @@ pub mod kernel_thread {
         kernel_thread
     }
 
-    pub(in super::super) fn switch_to_kernel_thread_first_time() -> ! {
+    pub(in super::super) unsafe fn switch_to_kernel_thread_first_time() -> ! {
         interrupts_off();
 
         activate_kernel_thread_interrupt_handler();
@@ -442,9 +444,7 @@ pub mod kernel_thread {
         // set program counter to kernel thread entry
         s_csr::set_sepc(pc as u64);
 
-        unsafe {
-            restore_kernel_registers_and_sret(&(*thread_ptr).trapframe.regs);
-        }
+        restore_kernel_registers_and_sret(&(*thread_ptr).trapframe.regs);
     }
 
     pub(super) extern "C" fn thread_start() -> ! {
@@ -494,7 +494,7 @@ pub mod process_kernel_thread {
         fence(Ordering::SeqCst);
     }
 
-    pub(in super::super) fn switch_to_main(poll_result: ProcessPollResult) -> ! {
+    pub(in super::super) unsafe fn switch_to_main(poll_result: ProcessPollResult) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
         }
@@ -513,11 +513,11 @@ pub mod process_kernel_thread {
             }
         });
 
-        unsafe { switch_to_scheduler_thread(poll_result) };
+        switch_to_scheduler_thread(poll_result);
         unreachable!();
     }
 
-    pub(in super::super) fn switch_to_user_mode() -> ! {
+    pub(in super::super) unsafe fn switch_to_user_mode() -> ! {
         // interrupt handling will resume once we're in user mode
         interrupts_off();
         // while in user mode, use a different interrupt handler
@@ -533,9 +533,7 @@ pub mod process_kernel_thread {
         // set program counter
         s_csr::set_sepc(pc as u64);
 
-        unsafe {
-            restore_user_registers_and_sret(&(*trapframe_ptr).regs as *const _);
-        }
+        restore_user_registers_and_sret(&(*trapframe_ptr).regs as *const _);
     }
 }
 

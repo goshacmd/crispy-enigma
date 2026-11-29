@@ -83,20 +83,21 @@ impl Hart {
         CurrentHartInterruptHandlerState::is_in_interrupt_handler()
     }
 
-    pub fn in_kernel_trap_handler_and_switch(&self, cb: impl FnOnce() -> KernelTrapOutcome) -> ! {
+    pub unsafe fn in_kernel_trap_handler_and_switch(
+        &self,
+        cb: impl FnOnce() -> KernelTrapOutcome,
+    ) -> ! {
         CurrentHartInterruptHandlerState::mark_interrupt_handler_entry();
         let outcome = cb();
         match outcome {
             KernelTrapOutcome::ResumeKernel(regs) => {
                 CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
-                unsafe {
-                    context_switch::restore_kernel_registers_and_sret(regs);
-                }
+                context_switch::restore_kernel_registers_and_sret(regs);
             }
         }
     }
 
-    pub fn in_exe_kernel_trap_handler_and_switch(
+    pub unsafe fn in_exe_kernel_trap_handler_and_switch(
         &self,
         cb: impl FnOnce() -> ExeKernelThreadTrapOutcome,
     ) -> ! {
@@ -118,7 +119,7 @@ impl Hart {
         }
     }
 
-    pub fn in_exe_user_trap_handler_and_switch(
+    pub unsafe fn in_exe_user_trap_handler_and_switch(
         &self,
         cb: impl FnOnce() -> ExeUserTrapOutcome,
     ) -> ! {
@@ -145,7 +146,7 @@ impl Hart {
         }
     }
 
-    fn exit_process(exit_code: usize) -> ! {
+    unsafe fn exit_process(exit_code: usize) -> ! {
         // TODO: clean up process memory
         // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
         process_kernel_thread::switch_to_main(ProcessPollResult::Completed(exit_code));
@@ -154,7 +155,7 @@ impl Hart {
         loop {}
     }
 
-    fn fault_process(exception: CPUException) -> ! {
+    unsafe fn fault_process(exception: CPUException) -> ! {
         // TODO: clean up process memory
         // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
         process_kernel_thread::switch_to_main(ProcessPollResult::Failed(exception));

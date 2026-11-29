@@ -44,7 +44,7 @@ impl KernelThreadYieldContext {
         }
     }
 
-    pub fn with_ra_and_sp(ra: fn() -> !, sp: VirtualAddress) -> Self {
+    pub fn with_ra_and_sp(ra: unsafe fn() -> !, sp: VirtualAddress) -> Self {
         let mut ctx = KernelThreadYieldContext::empty();
         ctx.ra = ra as usize;
         ctx.sp = sp.as_usize();
