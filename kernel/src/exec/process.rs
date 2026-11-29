@@ -71,7 +71,7 @@ impl Process {
     }
 
     #[inline]
-    pub fn kernel_trampoline_thread(&self) -> &ProcessTrampolineKernelThread {
+    pub(super) fn kernel_trampoline_thread(&self) -> &ProcessTrampolineKernelThread {
         &self.kernel_trampoline_thread
     }
 }

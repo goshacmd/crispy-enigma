@@ -7,15 +7,14 @@ mod hart_exec_state;
 mod process;
 mod scheduler;
 pub mod syscall;
-pub mod worker;
+mod worker;
 
-use hart_exec_state::CurrentHartInterruptHandlerState;
+use hart_exec_state::{scheduler_thread, CurrentHartInterruptHandlerState};
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
 pub use hart_exec_state::{
-    current_thread, kernel_thread, process_kernel_thread, scheduler_thread,
-    ProcessTrampolineKernelThread,
+    current_thread, kernel_thread, process_kernel_thread, ProcessTrampolineKernelThread,
 };
 pub use process::{Process, ProcessId};
 

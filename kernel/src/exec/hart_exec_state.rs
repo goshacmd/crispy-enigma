@@ -294,7 +294,7 @@ pub mod current_thread {
 }
 
 /// Utilities that only make sense when we're on the main kernel thread (scheduler)
-pub mod scheduler_thread {
+pub(in super::super) mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;

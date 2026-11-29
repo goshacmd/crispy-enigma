@@ -19,7 +19,7 @@ use super::worker::worker_thread;
 // TODO: smarter worker scheduling
 
 #[derive(Copy, Clone, Debug)]
-pub enum ProcessCreationError {
+pub(super) enum ProcessCreationError {
     OutOfSlots,
 }
 
