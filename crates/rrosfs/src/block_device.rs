@@ -1,4 +1,5 @@
 use crate::layout::{BlockNumber, BLOCK_SIZE, SECTOR_SIZE};
+use core::future::Future;
 
 pub trait BlockDevice {
     /// Size in bytes
@@ -8,37 +9,49 @@ pub trait BlockDevice {
         BlockNumber((self.size() / BLOCK_SIZE) as u32)
     }
 
-    async fn read(&mut self, sector: usize, dest: &mut SectorBuf) -> Result<(), &'static str>;
+    fn read(
+        &mut self,
+        sector: usize,
+        dest: &mut SectorBuf,
+    ) -> impl Future<Output = Result<(), &'static str>>;
 
-    async fn write(&mut self, sector: usize, buf: &SectorBuf) -> Result<(), &'static str>;
+    fn write(
+        &mut self,
+        sector: usize,
+        buf: &SectorBuf,
+    ) -> impl Future<Output = Result<(), &'static str>>;
 
-    async fn read_block(
+    fn read_block(
         &mut self,
         block_num: BlockNumber,
         dest: &mut BlockBuf,
-    ) -> Result<(), &'static str> {
-        let block_num = block_num.0 as usize;
-        let factor = BLOCK_SIZE / SECTOR_SIZE;
-        let first_sector = block_num * factor;
-        for (sector_offset, sector_dest) in dest.sectors_mut().enumerate() {
-            self.read(first_sector + sector_offset, sector_dest).await?;
+    ) -> impl Future<Output = Result<(), &'static str>> {
+        async move {
+            let block_num = block_num.0 as usize;
+            let factor = BLOCK_SIZE / SECTOR_SIZE;
+            let first_sector = block_num * factor;
+            for (sector_offset, sector_dest) in dest.sectors_mut().enumerate() {
+                self.read(first_sector + sector_offset, sector_dest).await?;
+            }
+            Ok(())
         }
-        Ok(())
     }
 
-    async fn write_block(
+    fn write_block(
         &mut self,
         block_num: BlockNumber,
         src: &BlockBuf,
-    ) -> Result<(), &'static str> {
-        let block_num = block_num.0 as usize;
-        let factor = BLOCK_SIZE / SECTOR_SIZE;
-        let first_sector = block_num * factor;
-        // TODO: how to handle a partially succeeded, partially failed write?
-        for (sector_offset, sector_src) in src.sectors().enumerate() {
-            self.write(first_sector + sector_offset, sector_src).await?;
+    ) -> impl Future<Output = Result<(), &'static str>> {
+        async move {
+            let block_num = block_num.0 as usize;
+            let factor = BLOCK_SIZE / SECTOR_SIZE;
+            let first_sector = block_num * factor;
+            // TODO: how to handle a partially succeeded, partially failed write?
+            for (sector_offset, sector_src) in src.sectors().enumerate() {
+                self.write(first_sector + sector_offset, sector_src).await?;
+            }
+            Ok(())
         }
-        Ok(())
     }
 }
 
