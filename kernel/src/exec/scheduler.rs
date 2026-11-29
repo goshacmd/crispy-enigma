@@ -7,11 +7,11 @@ use crate::memory::vm;
 use crate::spinlock::Spinlock;
 use crate::trap;
 
+use super::get_hart;
 use super::hart_exec_state::KernelThread;
 use super::process::{
     Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
 };
-use super::scheduler_thread;
 use super::worker::worker_thread;
 
 // WIP
@@ -84,9 +84,8 @@ impl RoundRobinScheduler {
                 trap::interrupts_on();
                 let mut worker_thread = self.worker_thread.lock();
                 unsafe {
-                    scheduler_thread::run_worker_thread_for_timeslice(
-                        &mut *worker_thread as *mut _,
-                    );
+                    get_hart()
+                        .scheduler_run_worker_thread_for_timeslice(&mut *worker_thread as *mut _);
                 }
             }
 
@@ -113,7 +112,7 @@ impl RoundRobinScheduler {
                     // process is borrowed mutably, but this is okay because
                     // `run_process_for_slice` will store it temporarily, and unset it before returning here
                     let poll_value =
-                        unsafe { scheduler_thread::run_process_for_timeslice(process) };
+                        unsafe { get_hart().scheduler_run_process_for_timeslice(process) };
 
                     // println!("[hart {}] ran pid={}", hartid, process.pid);
 

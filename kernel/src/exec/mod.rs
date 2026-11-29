@@ -1,6 +1,7 @@
 use crate::program_loader;
 use crate::riscv::s_csr::Exception as CPUException;
 use crate::share::{hart_local, Global};
+use crate::trap::ThreadInterruptsStatus;
 
 pub mod context_switch;
 mod hart_exec_state;
@@ -9,13 +10,12 @@ mod scheduler;
 pub mod syscall;
 mod worker;
 
-use hart_exec_state::{scheduler_thread, HartExecutionState};
+use hart_exec_state::{
+    current_thread, kernel_thread, process_kernel_thread, scheduler_thread, HartExecutionState,
+};
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
-pub use hart_exec_state::{
-    current_thread, kernel_thread, process_kernel_thread, ProcessTrampolineKernelThread,
-};
 pub use process::{Process, ProcessId};
 
 static SCHEDULER: Global<RoundRobinScheduler> =
@@ -170,5 +170,37 @@ impl Hart {
         {
             unreachable!("zombie");
         }
+    }
+
+    pub fn get_current_thread_interrupts_status(
+        &self,
+    ) -> &'static hart_exec_state::ThreadLocal<ThreadInterruptsStatus> {
+        current_thread::get_current_thread_interrupts_status()
+    }
+
+    // FIXME: gate so that can only be invoked from scheduler context (e.g. tokens)
+    pub(self) unsafe fn scheduler_run_worker_thread_for_timeslice(
+        &self,
+        kernel_thread_ptr: *mut hart_exec_state::KernelThread,
+    ) {
+        scheduler_thread::run_worker_thread_for_timeslice(kernel_thread_ptr)
+    }
+
+    // FIXME: gate so that can only be invoked from scheduler context (e.g. tokens)
+    pub(self) unsafe fn scheduler_run_process_for_timeslice(
+        &self,
+        process_ptr: *mut process::Process,
+    ) -> process::ProcessPollResult {
+        scheduler_thread::run_process_for_timeslice(process_ptr)
+    }
+
+    // FIXME: gate so that can only be invoked from kernel thread context (e.g. tokens)
+    pub fn kernel_thread_get_current_kernel_thread(&self) -> *mut hart_exec_state::KernelThread {
+        kernel_thread::get_current_kernel_thread()
+    }
+
+    // FIXME: gate so that can only be invoked from process kernel thread context (e.g. tokens)
+    pub fn process_kernel_thread_get_current_process_ptr(&self) -> *mut process::Process {
+        process_kernel_thread::get_current_process_ptr()
     }
 }

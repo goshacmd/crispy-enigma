@@ -4,7 +4,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use crate::memory::{vm, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
 
-use super::{context_switch::Trapframe, ProcessTrampolineKernelThread};
+use super::{context_switch::Trapframe, hart_exec_state::ProcessTrampolineKernelThread};
 
 /// Represents the result of running a process for a single timeslice
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

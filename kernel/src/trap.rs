@@ -7,9 +7,8 @@ use crate::device::plic;
 use crate::exec::context_switch::{
     restore_kernel_gp, switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
 };
-use crate::exec::kernel_thread;
 use crate::exec::{
-    self, current_thread, get_hart, process_kernel_thread,
+    self, get_hart,
     syscall::{handle_syscall, SyscallOutcome},
 };
 use crate::kernel::{handle_uart0_interrupt, handle_virtio0_interrupt};
@@ -160,12 +159,14 @@ fn _pause_interrupts() {
 
     interrupts_off();
 
-    current_thread::get_current_thread_interrupts_status().with(|int_status| {
-        if int_status.num_pauses == 0 {
-            int_status.prev_interrupts_enabled = old;
-        }
-        int_status.num_pauses += 1;
-    });
+    get_hart()
+        .get_current_thread_interrupts_status()
+        .with(|int_status| {
+            if int_status.num_pauses == 0 {
+                int_status.prev_interrupts_enabled = old;
+            }
+            int_status.num_pauses += 1;
+        });
 }
 
 fn _unpause_interrupts() {
@@ -173,17 +174,19 @@ fn _unpause_interrupts() {
         panic!("interrupts already enabled");
     }
 
-    current_thread::get_current_thread_interrupts_status().with(|int_status| {
-        if int_status.num_pauses < 1 {
-            panic!("invalid interrupts state");
-        }
+    get_hart()
+        .get_current_thread_interrupts_status()
+        .with(|int_status| {
+            if int_status.num_pauses < 1 {
+                panic!("invalid interrupts state");
+            }
 
-        int_status.num_pauses -= 1;
+            int_status.num_pauses -= 1;
 
-        if int_status.num_pauses == 0 && int_status.prev_interrupts_enabled {
-            interrupts_on();
-        }
-    });
+            if int_status.num_pauses == 0 && int_status.prev_interrupts_enabled {
+                interrupts_on();
+            }
+        });
 }
 
 // clock interrupt is raised in machine mode as supervisor software interrupt
@@ -294,7 +297,7 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
         let _sstatus = s_csr::sstatus();
         let scause = s_csr::scause();
 
-        let kernel_thread_ptr = kernel_thread::get_current_kernel_thread();
+        let kernel_thread_ptr = get_hart().kernel_thread_get_current_kernel_thread();
         let tf = (*kernel_thread_ptr).trapframe_ptr();
         (*tf).pc = sepc as usize;
         (*tf).regs = *regs;
@@ -329,7 +332,7 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
         let _sstatus = s_csr::sstatus();
         let scause = s_csr::scause();
 
-        let proc = process_kernel_thread::get_current_process_ptr();
+        let proc = get_hart().process_kernel_thread_get_current_process_ptr();
         let tf = (*proc).trapframe_ptr();
         (*tf).pc = sepc as usize;
         (*tf).regs = *regs;

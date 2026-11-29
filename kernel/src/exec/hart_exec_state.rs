@@ -156,7 +156,7 @@ impl HartExecutionState {
         let prev = self.current.replace(CurrentExecutionState::Scheduler);
         match prev {
             CurrentExecutionState::Process(ExecutingProcess::PollDone(poll_result)) => poll_result,
-            _ => panic!("No current yielded process"),
+            _ => panic!("No current yielded process, found: {:?}", prev),
         }
     }
 
@@ -190,7 +190,15 @@ impl HartExecutionState {
     }
 
     fn pop_kernel_thread(&self) {
-        self.current.set(CurrentExecutionState::Scheduler);
+        let prev = self.current.replace(CurrentExecutionState::Scheduler);
+        assert!(
+            matches!(
+                prev,
+                CurrentExecutionState::Kernel(ExecutingThread::Running(_))
+            ),
+            "expected running kernel thread, found: {:?}",
+            prev
+        );
     }
 
     fn current_kernel_thread_ptr(&self) -> Option<*mut KernelThread> {
@@ -288,7 +296,7 @@ impl CurrentExecutionState {
 unsafe impl Sync for CurrentExecutionState {}
 
 /// Utilities that make sense on any kernel thread
-pub mod current_thread {
+pub(super) mod current_thread {
     use super::super::get_hart;
     use super::{
         CurrentExecutionState, ExecutingProcess, ExecutingThread, ThreadInterruptsStatus,
@@ -313,7 +321,7 @@ pub mod current_thread {
 }
 
 /// Utilities that only make sense when we're on the main kernel thread (scheduler)
-pub(in super::super) mod scheduler_thread {
+pub(super) mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
@@ -409,7 +417,7 @@ pub(in super::super) mod scheduler_thread {
     }
 }
 
-pub mod kernel_thread {
+pub(super) mod kernel_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::riscv::s_csr;
@@ -424,7 +432,7 @@ pub mod kernel_thread {
         let exec_state = &get_hart().execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
-        exec_state.pop_kernel_thread();
+        // no need to exec_state.pop_kernel_thread() — already in kernel thread
 
         fence(Ordering::SeqCst);
         restore_kernel_thread(scheduler_thread_context);
@@ -493,7 +501,7 @@ pub mod process_kernel_thread {
     use super::super::get_hart;
     use super::{current_thread, Process, ProcessPollResult};
 
-    pub fn get_current_process_ptr() -> *mut Process {
+    pub(in super::super) fn get_current_process_ptr() -> *mut Process {
         let exec_state = &get_hart().execution_state; // FIXME
         exec_state
             .current_process_ptr()
