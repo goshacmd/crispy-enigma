@@ -233,8 +233,18 @@ impl HartExecutionState {
 
     pub(super) fn get_current_thread_interrupts_status(
         &self,
-    ) -> &'static ThreadLocal<ThreadInterruptsStatus> {
-        current_thread::get_current_thread_interrupts_status()
+    ) -> &ThreadLocal<ThreadInterruptsStatus> {
+        match self.current.get() {
+            CurrentExecutionState::Process(ExecutingProcess::Running(process_ptr)) => {
+                &unsafe { &*process_ptr }
+                    .kernel_trampoline_thread()
+                    .interrupts_status
+            }
+            CurrentExecutionState::Kernel(ExecutingThread::Running(kernel_thread_ptr)) => {
+                &unsafe { &*kernel_thread_ptr }.interrupts_status
+            }
+            _ => &self.scheduler_thread.interrupts_status,
+        }
     }
 
     #[inline]
@@ -303,31 +313,6 @@ impl CurrentExecutionState {
     }
 }
 unsafe impl Sync for CurrentExecutionState {}
-
-/// Utilities that make sense on any kernel thread
-mod current_thread {
-    use super::super::get_hart;
-    use super::{
-        CurrentExecutionState, ExecutingProcess, ExecutingThread, ThreadInterruptsStatus,
-        ThreadLocal,
-    };
-
-    // 'static within current thread's execution context, since it exists as long as the thread dose
-    pub fn get_current_thread_interrupts_status() -> &'static ThreadLocal<ThreadInterruptsStatus> {
-        let exec_state = &get_hart().execution_state; // FIXME
-        match exec_state.current.get() {
-            CurrentExecutionState::Process(ExecutingProcess::Running(process_ptr)) => {
-                &unsafe { &*process_ptr }
-                    .kernel_trampoline_thread()
-                    .interrupts_status
-            }
-            CurrentExecutionState::Kernel(ExecutingThread::Running(kernel_thread_ptr)) => {
-                &unsafe { &*kernel_thread_ptr }.interrupts_status
-            }
-            _ => &exec_state.scheduler_thread.interrupts_status,
-        }
-    }
-}
 
 pub struct SchedulerCtx {
     hart: &'static Hart,
@@ -462,8 +447,8 @@ mod scheduler_thread {
     use crate::trap::interrupts_off;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
-    use super::super::Hart;
-    use super::{current_thread, KernelThread, Process, ProcessPollResult};
+    use super::super::{get_hart, Hart};
+    use super::{KernelThread, Process, ProcessPollResult};
 
     /// Will return once process kernel thread yields
     unsafe fn switch_to_user_process(hart: &Hart) {
@@ -521,7 +506,7 @@ mod scheduler_thread {
     ) -> ProcessPollResult {
         interrupts_off();
 
-        current_thread::get_current_thread_interrupts_status().with(|int_status| {
+        get_hart().get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
             if num_pauses > 1 {
                 panic!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", num_pauses);
@@ -540,7 +525,7 @@ mod scheduler_thread {
         interrupts_off();
 
         // TODO: is this needed in case of worker threads?
-        current_thread::get_current_thread_interrupts_status().with(|int_status| {
+        get_hart().get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
             if num_pauses > 1 {
                 panic!("scheduler thread cannot hold more than one lock (for thread struct itself) across context switches, found: {} locks", num_pauses);
@@ -635,7 +620,7 @@ mod process_kernel_thread {
         restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
     use super::super::get_hart;
-    use super::{current_thread, Process, ProcessPollResult};
+    use super::{Process, ProcessPollResult};
 
     pub(in super::super) fn get_current_process_ptr() -> *mut Process {
         let exec_state = &get_hart().execution_state; // FIXME
@@ -663,7 +648,7 @@ mod process_kernel_thread {
             panic!("switch to main interruptable");
         }
 
-        current_thread::get_current_thread_interrupts_status().with(|int_status| {
+        get_hart().get_current_thread_interrupts_status().with(|int_status| {
             // FIXME: RUST WEIRD: weirdly, this does not seem to work properly, try this:
             // println!(
             //     "i {:?}, {:?}",

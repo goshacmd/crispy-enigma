@@ -149,7 +149,7 @@ impl Hart {
 
     pub fn get_current_thread_interrupts_status(
         &self,
-    ) -> &'static hart_exec_state::ThreadLocal<ThreadInterruptsStatus> {
+    ) -> &hart_exec_state::ThreadLocal<ThreadInterruptsStatus> {
         self.execution_state.get_current_thread_interrupts_status()
     }
 
