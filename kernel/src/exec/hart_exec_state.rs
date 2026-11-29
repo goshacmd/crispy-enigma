@@ -231,6 +231,12 @@ impl HartExecutionState {
         unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ }
     }
 
+    pub(super) fn get_current_thread_interrupts_status(
+        &self,
+    ) -> &'static ThreadLocal<ThreadInterruptsStatus> {
+        current_thread::get_current_thread_interrupts_status()
+    }
+
     #[inline]
     pub(super) fn is_in_interrupt_handler(&self) -> bool {
         let in_handler = self.is_in_interrupt_handler.load(Ordering::Relaxed);
@@ -299,7 +305,7 @@ impl CurrentExecutionState {
 unsafe impl Sync for CurrentExecutionState {}
 
 /// Utilities that make sense on any kernel thread
-pub(super) mod current_thread {
+mod current_thread {
     use super::super::get_hart;
     use super::{
         CurrentExecutionState, ExecutingProcess, ExecutingThread, ThreadInterruptsStatus,

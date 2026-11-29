@@ -11,9 +11,7 @@ mod scheduler;
 pub mod syscall;
 mod worker;
 
-use hart_exec_state::{
-    current_thread, HartExecutionState, KernelThreadTrapCtx, SchedulerCtx, SchedulerTrapCtx,
-};
+use hart_exec_state::{HartExecutionState, KernelThreadTrapCtx, SchedulerCtx, SchedulerTrapCtx};
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
@@ -152,7 +150,7 @@ impl Hart {
     pub fn get_current_thread_interrupts_status(
         &self,
     ) -> &'static hart_exec_state::ThreadLocal<ThreadInterruptsStatus> {
-        current_thread::get_current_thread_interrupts_status()
+        self.execution_state.get_current_thread_interrupts_status()
     }
 
     pub fn _construct_scheduler_ctx_(&'static self) -> SchedulerCtx {
