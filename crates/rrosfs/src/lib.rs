@@ -59,7 +59,7 @@ impl<'a> BlockDevice for InMemoryBlockDev<'a> {
             return Err("trying to read an out-of-bounds sector");
         }
 
-        let src = &self.mem[(sector * SECTOR_SIZE)] as *const _;
+        let src = &self.mem[sector * SECTOR_SIZE] as *const _;
         unsafe {
             core::ptr::copy(src, &mut dest.0 as *mut _, SECTOR_SIZE);
         }
@@ -71,7 +71,7 @@ impl<'a> BlockDevice for InMemoryBlockDev<'a> {
             return Err("trying to read an out-of-bounds sector");
         }
 
-        let dst = &mut self.mem[(sector * SECTOR_SIZE)] as *mut _;
+        let dst = &mut self.mem[sector * SECTOR_SIZE] as *mut _;
         unsafe {
             core::ptr::copy(&src.0 as *const _, dst, SECTOR_SIZE);
         }

@@ -63,7 +63,8 @@ fn read_char() -> ReadChar {
 
 pub async fn console_echo_task() {
     let uart = crate::kernel::get_uart();
-    while let ch = read_char().await {
+    loop {
+        let ch = read_char().await;
         match ch {
             BACKSPACE_IN | BACKSPACE_OUT => {
                 uart.putc_sync(BACKSPACE_OUT);

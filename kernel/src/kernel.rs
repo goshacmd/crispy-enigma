@@ -150,7 +150,7 @@ fn non_boot_hart_init(hartid: u8) {
     println!("hart {} ready", hartid);
 }
 
-fn post_boot_hart(hartid: u8) -> ! {
+fn post_boot_hart(_hartid: u8) -> ! {
     exec::scheduler();
 }
 

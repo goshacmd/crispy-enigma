@@ -281,7 +281,7 @@ extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
     let hartid = get_hartid();
 
     let sepc = s_csr::sepc();
-    let sstatus = s_csr::sstatus();
+    let _sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
 
     // TODO: print helpful info in case of kernel exceptions
@@ -313,7 +313,7 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
     stop_hart_if_panicked();
 
     let sepc = s_csr::sepc();
-    let sstatus = s_csr::sstatus();
+    let _sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
 
     let kernel_thread_ptr = kernel_thread::get_current_kernel_thread();
@@ -351,7 +351,7 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
     stop_hart_if_panicked();
 
     let sepc = s_csr::sepc();
-    let sstatus = s_csr::sstatus();
+    let _sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
 
     let proc = process_kernel_thread::get_current_process_ptr();

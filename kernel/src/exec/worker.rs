@@ -10,7 +10,7 @@ use crossbeam::queue::ArrayQueue;
 use crate::arch::get_hartid;
 use crate::console::console_echo_task;
 use crate::disk::disk_response_task;
-use crate::time::{sleep, Duration, Instant};
+use crate::time::{sleep, Duration};
 
 use rrosfs::FsApi;
 

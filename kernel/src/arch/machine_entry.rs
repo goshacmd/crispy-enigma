@@ -70,7 +70,7 @@ _MEMORY_START: .dword _memory_start
 // TODO: machine interrupt handler (+ separate stack?) to let supervisor set & reset timer programmatically/on demand
 
 #[no_mangle]
-extern "C" fn _machine_start(hartid: u64, fdt: *const u8) -> ! {
+extern "C" fn _machine_start(_hartid: u64, fdt: *const u8) -> ! {
     unsafe {
         // set machine previous privilege mode to supervisor, for mret to know which mode to return to
         m_csr::set_mstatus(m_csr::mstatus().set_mpp(m_csr::MPP::Supervisor));

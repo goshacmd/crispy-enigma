@@ -650,11 +650,11 @@ struct ManagedBitmap<'a, Dev: BlockDevice> {
 }
 impl<'a, Dev: BlockDevice> ManagedBitmap<'a, Dev> {
     async fn allocate(&mut self) -> Option<u32> {
-        'pages: for page in 0..self.slice_dev.len().0 {
+        '_pages: for page in 0..self.slice_dev.len().0 {
             let block = BlockNumber(page);
             let mut buf = BlockBuf::empty();
             self.slice_dev.read_block(block, &mut buf).await.ok()?;
-            'lines: for line in 0..BLOCK_SIZE {
+            '_lines: for line in 0..BLOCK_SIZE {
                 'bits: for bit in 0..8 {
                     // never allocate inode/data block #0
                     if page == 0 && line == 0 && bit == 0 {

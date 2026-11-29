@@ -21,7 +21,7 @@ pub fn slice_block_dev_into_5<'a, Dev: BlockDevice>(
         ExclusivelyOwnedBlockDevSlice<'a, Dev>,
         ExclusivelyOwnedBlockDevSlice<'a, Dev>,
     ),
-    &str,
+    &'static str,
 > {
     let dev_ptr = dev as *mut Dev;
 

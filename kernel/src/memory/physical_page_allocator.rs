@@ -125,7 +125,7 @@ impl PhysicalPageAllocator {
         let layout = unsafe { Layout::from_size_align_unchecked(count * PAGE_SIZE, PAGE_SIZE) };
         let alloc_result = match self.inner_allocator.lock().alloc_chunk(layout) {
             Ok(mem_slice) => {
-                let mut first_page = PhysicalPage::from_memory_slice(mem_slice);
+                let first_page = PhysicalPage::from_memory_slice(mem_slice);
                 let mut block = PhysicalPageBlock { first_page, count };
                 if zero {
                     block.zero();

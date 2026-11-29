@@ -72,7 +72,7 @@ pub fn init() {
 
 /// Dev helper
 pub fn print_debug_info() {
-    let allocator = get_allocator();
+    let _allocator = get_allocator();
     let stats = stats();
 
     let available_pages = stats.num_pages - stats.allocated_pages;

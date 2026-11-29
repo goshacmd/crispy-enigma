@@ -14,8 +14,7 @@ use crate::exec::{Process, ProcessId};
 use crate::kernel::get_fdt_addr_and_sizd;
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
-    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, TRAPFRAME_PTR_VIRT_ADDR,
-    WORKER_THREAD_STACK_VIRT_ADDR,
+    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, WORKER_THREAD_STACK_VIRT_ADDR,
 };
 use crate::riscv::s_csr;
 use crate::share::Global;

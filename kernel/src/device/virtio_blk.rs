@@ -105,7 +105,7 @@ impl VirtIOBlk {
         // FIXME: avoid taking up this much space on the stack here, instead maybe pre-allocate and re-use sector-sized buffers
         let buf = Box::new([0; SECTOR_SIZE]); // TODO: variable size?
 
-        let result_token = self.queue.add_block_request(
+        let _result_token = self.queue.add_block_request(
             request_id,
             BlkRequest {
                 req_type: BlqRequestType::In,

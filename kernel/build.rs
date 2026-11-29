@@ -1,5 +1,3 @@
-#![feature(new_zeroed_alloc)]
-
 use std::{env, fs};
 
 use rrosfs::{mkfs, InMemoryBlockDev};
