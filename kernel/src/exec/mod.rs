@@ -52,36 +52,24 @@ pub fn scheduler() -> ! {
     scheduler.scheduler();
 }
 
-pub fn switch_to_scheduler() -> ! {
-    process_kernel_thread::switch_to_main(ProcessPollResult::Pending);
-}
-
-pub fn yield_kernel_thread_to_scheduler() -> ! {
-    unsafe {
-        kernel_thread::switch_to_scheduler_thread();
-    }
-}
-
-pub fn exit(exit_code: usize) -> ! {
-    // TODO: clean up process memory
-    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    process_kernel_thread::switch_to_main(ProcessPollResult::Completed(exit_code));
-    // will never return
-    println!("zombie");
-    loop {}
-}
-
-pub fn fault(exception: CPUException) -> ! {
-    // TODO: clean up process memory
-    // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-    process_kernel_thread::switch_to_main(ProcessPollResult::Failed(exception));
-    // will never return
-    println!("zombie");
-    loop {}
-}
-
 pub fn get_hart() -> &'static Hart {
     HART.get()
+}
+
+pub enum KernelTrapOutcome {
+    ResumeKernel(*mut context_switch::CPURegisters),
+}
+
+pub enum ExeKernelThreadTrapOutcome {
+    YieldToScheduler,
+    SwitchKernelThreadFirstTime,
+}
+
+pub enum ExeUserTrapOutcome {
+    YieldToScheduler,
+    ExitProcess(usize /* exit code */),
+    FaultProcess(CPUException),
+    SwitchToUser,
 }
 
 pub struct Hart {}
@@ -94,11 +82,83 @@ impl Hart {
         hart_exec_state::is_in_interrupt_handler()
     }
 
-    pub fn mark_interrupt_handler_entry(&self) {
+    pub fn in_kernel_trap_handler_and_switch(&self, cb: impl FnOnce() -> KernelTrapOutcome) -> ! {
         hart_exec_state::mark_interrupt_handler_entry();
+        let outcome = cb();
+        match outcome {
+            KernelTrapOutcome::ResumeKernel(regs) => {
+                hart_exec_state::mark_interrupt_handler_exit();
+                unsafe {
+                    context_switch::restore_kernel_registers_and_sret(regs);
+                }
+            }
+        }
     }
 
-    pub fn mark_interrupt_handler_exit(&self) {
-        hart_exec_state::mark_interrupt_handler_exit();
+    pub fn in_exe_kernel_trap_handler_and_switch(
+        &self,
+        cb: impl FnOnce() -> ExeKernelThreadTrapOutcome,
+    ) -> ! {
+        hart_exec_state::mark_interrupt_handler_entry();
+        let outcome = cb();
+        match outcome {
+            ExeKernelThreadTrapOutcome::YieldToScheduler => {
+                hart_exec_state::mark_interrupt_handler_exit();
+                unsafe {
+                    kernel_thread::switch_to_scheduler_thread();
+                }
+            }
+            ExeKernelThreadTrapOutcome::SwitchKernelThreadFirstTime => {
+                hart_exec_state::mark_interrupt_handler_exit();
+                // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
+                // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
+                kernel_thread::switch_to_kernel_thread_first_time();
+            }
+        }
+    }
+
+    pub fn in_exe_user_trap_handler_and_switch(
+        &self,
+        cb: impl FnOnce() -> ExeUserTrapOutcome,
+    ) -> ! {
+        hart_exec_state::mark_interrupt_handler_entry();
+        let outcome = cb();
+        match outcome {
+            ExeUserTrapOutcome::YieldToScheduler => {
+                hart_exec_state::mark_interrupt_handler_exit();
+                process_kernel_thread::switch_to_main(ProcessPollResult::Pending);
+            }
+            ExeUserTrapOutcome::ExitProcess(exit_code) => {
+                hart_exec_state::mark_interrupt_handler_exit();
+                Self::exit_process(exit_code);
+            }
+            ExeUserTrapOutcome::FaultProcess(exception) => {
+                hart_exec_state::mark_interrupt_handler_exit();
+                Self::fault_process(exception);
+            }
+            ExeUserTrapOutcome::SwitchToUser => {
+                hart_exec_state::mark_interrupt_handler_exit();
+                // FIXME: why can't this just be restore_kernel_registers_and_sret?
+                process_kernel_thread::switch_to_user_mode();
+            }
+        }
+    }
+
+    fn exit_process(exit_code: usize) -> ! {
+        // TODO: clean up process memory
+        // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+        process_kernel_thread::switch_to_main(ProcessPollResult::Completed(exit_code));
+        // will never return
+        println!("zombie");
+        loop {}
+    }
+
+    fn fault_process(exception: CPUException) -> ! {
+        // TODO: clean up process memory
+        // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+        process_kernel_thread::switch_to_main(ProcessPollResult::Failed(exception));
+        // will never return
+        println!("zombie");
+        loop {}
     }
 }
