@@ -1,5 +1,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::trap::interrupts_off;
+
 /// print! that does not wait for console deadlock. meant to be used in exceptional situations only
 #[macro_export]
 macro_rules! dangerous_print
@@ -36,14 +38,12 @@ pub fn has_panicked() -> bool {
 // TODO: also call panic handler on machine interrupts due to illegal instructions in supervisor/kernel
 #[panic_handler]
 fn panic_handler(panic_info: &core::panic::PanicInfo) -> ! {
+    interrupts_off();
+    HAS_PANICKED.store(true, Ordering::SeqCst);
     // TODO: make sure this does not wait for console lock to avoid deadlock
     dangerous_println!("kernel panic: {}", panic_info);
     // TODO: halt other harts, too
     // TODO: handle absence of console somehow
-
-    // FIXME: moving this before the print results in the message not getting printed
-    //        but keeping it here lets other harts work (and print) after the panic for a bit
-    HAS_PANICKED.store(true, Ordering::SeqCst);
 
     loop {}
 }
