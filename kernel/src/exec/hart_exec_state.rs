@@ -1,6 +1,6 @@
 use core::cell::UnsafeCell;
 use core::mem;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
 use crate::share::hart_local;
@@ -550,22 +550,26 @@ pub(super) struct CurrentHartInterruptHandlerState;
 impl CurrentHartInterruptHandlerState {
     #[inline]
     pub(super) fn is_in_interrupt_handler() -> bool {
-        get_current_hart_exec_state()
+        let in_handler = get_current_hart_exec_state()
             .is_in_interrupt_handler
-            .load(Ordering::Acquire)
+            .load(Ordering::Relaxed);
+        compiler_fence(Ordering::SeqCst);
+        in_handler
     }
 
     #[inline]
     pub(super) fn mark_interrupt_handler_entry() {
         get_current_hart_exec_state()
             .is_in_interrupt_handler
-            .store(true, Ordering::Release);
+            .store(true, Ordering::Relaxed);
+        compiler_fence(Ordering::SeqCst);
     }
 
     #[inline]
     pub(super) fn mark_interrupt_handler_exit() {
         get_current_hart_exec_state()
             .is_in_interrupt_handler
-            .store(false, Ordering::Release);
+            .store(false, Ordering::Relaxed);
+        compiler_fence(Ordering::SeqCst);
     }
 }
