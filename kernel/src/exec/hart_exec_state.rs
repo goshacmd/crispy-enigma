@@ -392,7 +392,7 @@ pub mod kernel_thread {
     use crate::riscv::s_csr;
     use crate::trap::{activate_kernel_thread_interrupt_handler, interrupts_off};
 
-    use super::super::context_switch::{restore_kernel_thread, restore_registers_and_sret};
+    use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
     use super::{get_current_hart_exec_state, KernelThread};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
@@ -438,7 +438,7 @@ pub mod kernel_thread {
         s_csr::set_sepc(pc as u64);
 
         unsafe {
-            restore_registers_and_sret(&mut (*thread_ptr).trapframe.regs);
+            restore_kernel_registers_and_sret(&(*thread_ptr).trapframe.regs);
         }
     }
 
@@ -464,7 +464,7 @@ pub mod process_kernel_thread {
     };
 
     use super::super::context_switch::{
-        restore_kernel_thread, restore_registers_and_sret, Trapframe,
+        restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
     use super::{current_thread, get_current_hart_exec_state, Process, ProcessPollResult};
 
@@ -529,7 +529,7 @@ pub mod process_kernel_thread {
         s_csr::set_sepc(pc as u64);
 
         unsafe {
-            restore_registers_and_sret(&(*trapframe_ptr).regs as *const _);
+            restore_user_registers_and_sret(&(*trapframe_ptr).regs as *const _);
         }
     }
 }

@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::arch::get_hartid;
 use crate::device::plic;
 use crate::exec::context_switch::{
-    restore_kernel_gp, restore_registers_and_sret,
+    restore_kernel_gp, restore_kernel_registers_and_sret,
     switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
 };
 use crate::exec::kernel_thread;
@@ -302,7 +302,7 @@ extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
 
     mark_interrupt_handler_exit();
     unsafe {
-        restore_registers_and_sret(regs);
+        restore_kernel_registers_and_sret(regs);
     }
 }
 
@@ -339,7 +339,7 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
     }
 
     mark_interrupt_handler_exit();
-    // FIXME: this could just be restore_registers_and_sret(&(*tf).regs as *const _);
+    // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
     // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
     kernel_thread::switch_to_kernel_thread_first_time();
 }
@@ -384,7 +384,7 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
     }
 
     mark_interrupt_handler_exit();
-    // FIXME: why can't this just be restore_registers_and_sret?
+    // FIXME: why can't this just be restore_kernel_registers_and_sret?
     process_kernel_thread::switch_to_user_mode();
 }
 

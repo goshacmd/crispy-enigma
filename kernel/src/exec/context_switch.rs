@@ -227,7 +227,10 @@ extern "C" {
 macro_rules! restore_kernel_gp {
     () => {
         r#"
+            .option push
+            .option norelax
             la gp, __global_pointer$
+            .option pop
         "#
     };
 }
@@ -294,54 +297,82 @@ macro_rules! switch_to_trap_stack_and_push_registers_onto_stack {
     };
 }
 
+macro_rules! restore_common_registers {
+    () => {
+        r#"
+            ld ra, 0(a0)
+            ld sp, 8(a0)
+            # gp & tp handled separately
+            ld t0, 32(a0)
+            ld t1, 40(a0)
+            ld t2, 48(a0)
+            ld s0, 56(a0)
+            ld s1, 64(a0)
+            ld a1, 80(a0)
+            ld a2, 88(a0)
+            ld a3, 96(a0)
+            ld a4, 104(a0)
+            ld a5, 112(a0)
+            ld a6, 120(a0)
+            ld a7, 128(a0)
+            ld s2, 136(a0)
+            ld s3, 144(a0)
+            ld s4, 152(a0)
+            ld s5, 160(a0)
+            ld s6, 168(a0)
+            ld s7, 176(a0)
+            ld s8, 184(a0)
+            ld s9, 192(a0)
+            ld s10, 200(a0)
+            ld s11, 208(a0)
+            ld t3, 216(a0)
+            ld t4, 224(a0)
+            ld t5, 232(a0)
+            ld t6, 240(a0)
+
+            # do this last as a0 holds address to trapframe
+            ld a0, 72(a0)
+        "#
+    };
+}
+
 global_asm!(
     "
-.global _restore_registers_and_sret
-_restore_registers_and_sret:
-    ld ra, 0(a0)
-    ld sp, 8(a0)
+.global _restore_user_registers_and_sret
+_restore_user_registers_and_sret:
     ld gp, 16(a0)
     ld tp, 24(a0)
-    ld t0, 32(a0)
-    ld t1, 40(a0)
-    ld t2, 48(a0)
-    ld s0, 56(a0)
-    ld s1, 64(a0)
-    ld a1, 80(a0)
-    ld a2, 88(a0)
-    ld a3, 96(a0)
-    ld a4, 104(a0)
-    ld a5, 112(a0)
-    ld a6, 120(a0)
-    ld a7, 128(a0)
-    ld s2, 136(a0)
-    ld s3, 144(a0)
-    ld s4, 152(a0)
-    ld s5, 160(a0)
-    ld s6, 168(a0)
-    ld s7, 176(a0)
-    ld s8, 184(a0)
-    ld s9, 192(a0)
-    ld s10, 200(a0)
-    ld s11, 208(a0)
-    ld t3, 216(a0)
-    ld t4, 224(a0)
-    ld t5, 232(a0)
-    ld t6, 240(a0)
-
-    # do this last as a0 holds address to trapframe
-    ld a0, 72(a0)
-
+    ",
+    restore_common_registers!(),
+    "
     sret
-"
+    "
+);
+global_asm!(
+    "
+.global _restore_kernel_registers_and_sret
+_restore_kernel_registers_and_sret:
+    # skip gp
+    # skip tp - hold current hart id
+    ",
+    restore_common_registers!(),
+    "
+    sret
+    "
 );
 extern "C" {
-    fn _restore_registers_and_sret(regs: *const CPURegisters) -> !;
+    fn _restore_user_registers_and_sret(regs: *const CPURegisters) -> !;
+    fn _restore_kernel_registers_and_sret(regs: *const CPURegisters) -> !;
 }
 
 #[inline]
-pub unsafe fn restore_registers_and_sret(regs: *const CPURegisters) -> ! {
-    _restore_registers_and_sret(regs)
+pub unsafe fn restore_user_registers_and_sret(regs: *const CPURegisters) -> ! {
+    _restore_user_registers_and_sret(regs)
+}
+
+#[inline]
+pub unsafe fn restore_kernel_registers_and_sret(regs: *const CPURegisters) -> ! {
+    _restore_kernel_registers_and_sret(regs)
 }
 
 pub(crate) use {restore_kernel_gp, switch_to_trap_stack_and_push_registers_onto_stack};
