@@ -42,7 +42,8 @@ mod test_program1 {
 }
 
 pub fn load_test_program1() -> PhysicalBuf<'static> {
-    let program_addr = PhysicalAddress::new(test_program1::test_program1 as usize);
+    let program_addr =
+        PhysicalAddress::new((test_program1::test_program1 as *const ()).expose_provenance());
     let program_size = TEST_PROGRAM_SIZE;
 
     PhysicalBuf::from_start_addr_and_len(program_addr, program_size)
@@ -73,7 +74,8 @@ mod test_program2 {
 }
 
 pub fn load_test_program2() -> PhysicalBuf<'static> {
-    let program_addr = PhysicalAddress::new(test_program2::test_program2 as usize);
+    let program_addr =
+        PhysicalAddress::new((test_program2::test_program2 as *const ()).expose_provenance());
     let program_size = TEST_PROGRAM_SIZE;
 
     PhysicalBuf::from_start_addr_and_len(program_addr, program_size)
