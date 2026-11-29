@@ -34,7 +34,7 @@ pub fn init_hart() {
     interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
-fn activate_kernel_interrupt_handler() {
+pub fn activate_kernel_interrupt_handler() {
     let handler_addr = addr_of_asm_kernel_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
     s_csr::set_stvec(stvec);
@@ -220,7 +220,7 @@ fn stop_hart_on_panic() -> ! {
     loop {}
 }
 
-fn stop_hart_if_panicked() {
+pub fn stop_hart_if_panicked() {
     if has_panicked() {
         stop_hart_on_panic()
     }
@@ -257,10 +257,6 @@ fn handle_interrupt(int: s_csr::Interrupt) -> InterruptResult {
 #[no_mangle]
 unsafe extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
     get_hart().in_kernel_trap_handler_and_switch(|| {
-        // no need to activate kernel trap handler
-
-        stop_hart_if_panicked();
-
         let hartid = get_hartid();
 
         let sepc = s_csr::sepc();
@@ -289,15 +285,11 @@ unsafe extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
 
 #[no_mangle]
 unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
-    get_hart().in_exe_kernel_trap_handler_and_switch(|| {
-        activate_kernel_interrupt_handler();
-        stop_hart_if_panicked();
-
+    get_hart().in_exe_kernel_trap_handler_and_switch(|kernel_thread_ptr| {
         let sepc = s_csr::sepc();
         let _sstatus = s_csr::sstatus();
         let scause = s_csr::scause();
 
-        let kernel_thread_ptr = get_hart().kernel_thread_get_current_kernel_thread();
         let tf = (*kernel_thread_ptr).trapframe_ptr();
         (*tf).pc = sepc as usize;
         (*tf).regs = *regs;
@@ -324,15 +316,11 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
 
 #[no_mangle]
 unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
-    get_hart().in_exe_user_trap_handler_and_switch(|| {
-        activate_kernel_interrupt_handler();
-        stop_hart_if_panicked();
-
+    get_hart().in_exe_user_trap_handler_and_switch(|proc| {
         let sepc = s_csr::sepc();
         let _sstatus = s_csr::sstatus();
         let scause = s_csr::scause();
 
-        let proc = get_hart().process_kernel_thread_get_current_process_ptr();
         let tf = (*proc).trapframe_ptr();
         (*tf).pc = sepc as usize;
         (*tf).regs = *regs;

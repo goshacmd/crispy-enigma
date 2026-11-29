@@ -1,7 +1,9 @@
 use crate::program_loader;
 use crate::riscv::s_csr::Exception as CPUException;
 use crate::share::{hart_local, Global};
-use crate::trap::ThreadInterruptsStatus;
+use crate::trap::{
+    activate_kernel_interrupt_handler, stop_hart_if_panicked, ThreadInterruptsStatus,
+};
 
 pub mod context_switch;
 mod hart_exec_state;
@@ -11,7 +13,7 @@ pub mod syscall;
 mod worker;
 
 use hart_exec_state::{
-    current_thread, kernel_thread, process_kernel_thread, scheduler_thread, HartExecutionState,
+    current_thread, kernel_thread, process_kernel_thread, HartExecutionState, SchedulerCtx,
 };
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
@@ -46,10 +48,10 @@ pub fn init_scheduler() {
         .expect("could not schedule test program 2");
 }
 
-pub fn scheduler() -> ! {
+pub fn scheduler(scheduler_ctx: SchedulerCtx) -> ! {
     let scheduler = get_scheduler();
 
-    scheduler.scheduler();
+    scheduler.scheduler(scheduler_ctx);
 }
 
 pub fn get_hart() -> &'static Hart {
@@ -94,6 +96,8 @@ impl Hart {
         cb: impl FnOnce() -> KernelTrapOutcome,
     ) -> ! {
         self.execution_state.mark_interrupt_handler_entry();
+        // no need to activate kernel trap handler
+        stop_hart_if_panicked();
         let outcome = cb();
         match outcome {
             KernelTrapOutcome::ResumeKernel(regs) => {
@@ -105,10 +109,12 @@ impl Hart {
 
     pub unsafe fn in_exe_kernel_trap_handler_and_switch(
         &self,
-        cb: impl FnOnce() -> ExeKernelThreadTrapOutcome,
+        cb: impl FnOnce(*mut hart_exec_state::KernelThread) -> ExeKernelThreadTrapOutcome,
     ) -> ! {
         self.execution_state.mark_interrupt_handler_entry();
-        let outcome = cb();
+        activate_kernel_interrupt_handler();
+        stop_hart_if_panicked();
+        let outcome = cb(kernel_thread::get_current_kernel_thread());
         match outcome {
             ExeKernelThreadTrapOutcome::YieldToScheduler => {
                 self.execution_state.mark_interrupt_handler_exit();
@@ -127,10 +133,12 @@ impl Hart {
 
     pub unsafe fn in_exe_user_trap_handler_and_switch(
         &self,
-        cb: impl FnOnce() -> ExeUserTrapOutcome,
+        cb: impl FnOnce(*mut process::Process) -> ExeUserTrapOutcome,
     ) -> ! {
         self.execution_state.mark_interrupt_handler_entry();
-        let outcome = cb();
+        activate_kernel_interrupt_handler();
+        stop_hart_if_panicked();
+        let outcome = cb(process_kernel_thread::get_current_process_ptr());
         match outcome {
             ExeUserTrapOutcome::YieldToScheduler => {
                 self.execution_state.mark_interrupt_handler_exit();
@@ -178,29 +186,7 @@ impl Hart {
         current_thread::get_current_thread_interrupts_status()
     }
 
-    // FIXME: gate so that can only be invoked from scheduler context (e.g. tokens)
-    pub(self) unsafe fn scheduler_run_worker_thread_for_timeslice(
-        &self,
-        kernel_thread_ptr: *mut hart_exec_state::KernelThread,
-    ) {
-        scheduler_thread::run_worker_thread_for_timeslice(kernel_thread_ptr)
-    }
-
-    // FIXME: gate so that can only be invoked from scheduler context (e.g. tokens)
-    pub(self) unsafe fn scheduler_run_process_for_timeslice(
-        &self,
-        process_ptr: *mut process::Process,
-    ) -> process::ProcessPollResult {
-        scheduler_thread::run_process_for_timeslice(process_ptr)
-    }
-
-    // FIXME: gate so that can only be invoked from kernel thread context (e.g. tokens)
-    pub fn kernel_thread_get_current_kernel_thread(&self) -> *mut hart_exec_state::KernelThread {
-        kernel_thread::get_current_kernel_thread()
-    }
-
-    // FIXME: gate so that can only be invoked from process kernel thread context (e.g. tokens)
-    pub fn process_kernel_thread_get_current_process_ptr(&self) -> *mut process::Process {
-        process_kernel_thread::get_current_process_ptr()
+    pub fn _construct_scheduler_ctx_(&'static self) -> SchedulerCtx {
+        SchedulerCtx::new(&self)
     }
 }

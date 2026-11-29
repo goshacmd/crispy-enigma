@@ -320,20 +320,40 @@ pub(super) mod current_thread {
     }
 }
 
+pub struct SchedulerCtx {
+    hart: &'static super::Hart,
+}
+
+impl SchedulerCtx {
+    pub(super) fn new(hart: &'static super::Hart) -> Self {
+        SchedulerCtx { hart }
+    }
+
+    pub(super) fn run_worker(&mut self, kernel_thread: &mut KernelThread) {
+        unsafe {
+            scheduler_thread::run_worker_thread_for_timeslice(self.hart, kernel_thread as *mut _)
+        }
+    }
+
+    pub(super) fn run_process(&mut self, process: &mut Process) -> ProcessPollResult {
+        unsafe { scheduler_thread::run_process_for_timeslice(self.hart, process as *mut _) }
+    }
+}
+
 /// Utilities that only make sense when we're on the main kernel thread (scheduler)
-pub(super) mod scheduler_thread {
+mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
     use crate::trap::interrupts_off;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
-    use super::super::get_hart;
+    use super::super::Hart;
     use super::{current_thread, KernelThread, Process, ProcessPollResult};
 
     /// Will return once process kernel thread yields
-    unsafe fn switch_to_user_process() {
-        let exec_state = &get_hart().execution_state; // FIXME
+    unsafe fn switch_to_user_process(hart: &Hart) {
+        let exec_state = &hart.execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
         let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
@@ -343,8 +363,8 @@ pub(super) mod scheduler_thread {
     }
 
     /// Will return once kernel thread yields
-    unsafe fn switch_to_kernel_thread() {
-        let exec_state = &get_hart().execution_state; // FIXME
+    unsafe fn switch_to_kernel_thread(hart: &Hart) {
+        let exec_state = &hart.execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
         let kernel_thread_context = exec_state.get_current_kernel_thread_yield_context_ptr();
 
@@ -353,11 +373,11 @@ pub(super) mod scheduler_thread {
         fence(Ordering::SeqCst);
     }
 
-    fn with_process<F>(process_ptr: *mut Process, f: F) -> ProcessPollResult
+    fn with_process<F>(hart: &Hart, process_ptr: *mut Process, f: F) -> ProcessPollResult
     where
         F: FnOnce() -> (),
     {
-        let exec_state = &get_hart().execution_state; // FIXME
+        let exec_state = &hart.execution_state; // FIXME
         exec_state.put_process(process_ptr);
         // TODO: asid management
         vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
@@ -369,11 +389,11 @@ pub(super) mod scheduler_thread {
         poll_result
     }
 
-    fn with_kernel_thread<F>(kernel_thread_ptr: *mut KernelThread, f: F)
+    fn with_kernel_thread<F>(hart: &Hart, kernel_thread_ptr: *mut KernelThread, f: F)
     where
         F: FnOnce() -> (),
     {
-        let hart_exec = &get_hart().execution_state; // FIXME
+        let hart_exec = &hart.execution_state; // FIXME
         hart_exec.put_kernel_thread(kernel_thread_ptr);
 
         f();
@@ -381,7 +401,8 @@ pub(super) mod scheduler_thread {
         hart_exec.pop_kernel_thread();
     }
 
-    pub(in super::super) unsafe fn run_process_for_timeslice(
+    pub(super) unsafe fn run_process_for_timeslice(
+        hart: &Hart,
         process_ptr: *mut Process,
     ) -> ProcessPollResult {
         interrupts_off();
@@ -393,12 +414,13 @@ pub(super) mod scheduler_thread {
             }
         });
 
-        with_process(process_ptr, || {
-            unsafe { switch_to_user_process() };
+        with_process(hart, process_ptr, || {
+            unsafe { switch_to_user_process(hart) };
         })
     }
 
-    pub(in super::super) unsafe fn run_worker_thread_for_timeslice(
+    pub(super) unsafe fn run_worker_thread_for_timeslice(
+        hart: &Hart,
         kernel_thread_ptr: *mut KernelThread,
     ) {
         interrupts_off();
@@ -411,8 +433,8 @@ pub(super) mod scheduler_thread {
             }
         });
 
-        with_kernel_thread(kernel_thread_ptr, || {
-            switch_to_kernel_thread();
+        with_kernel_thread(hart, kernel_thread_ptr, || {
+            switch_to_kernel_thread(hart);
         })
     }
 }
@@ -441,7 +463,7 @@ pub(super) mod kernel_thread {
     }
 
     // TODO: make private
-    pub fn get_current_kernel_thread() -> *mut KernelThread {
+    pub(in super::super) fn get_current_kernel_thread() -> *mut KernelThread {
         let exec_state = &get_hart().execution_state; // FIXME
         let kernel_thread = exec_state
             .current
@@ -487,7 +509,7 @@ pub(super) mod kernel_thread {
 }
 
 /// Utilities that only make sense when we're in process kernel thread
-pub mod process_kernel_thread {
+pub(super) mod process_kernel_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::riscv::s_csr;

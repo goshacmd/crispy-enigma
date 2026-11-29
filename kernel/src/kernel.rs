@@ -154,7 +154,8 @@ fn non_boot_hart_init(hartid: u8) {
 }
 
 fn post_boot_hart(_hartid: u8) -> ! {
-    exec::scheduler();
+    let scheduler_ctx = exec::get_hart()._construct_scheduler_ctx_();
+    exec::scheduler(scheduler_ctx);
 }
 
 #[no_mangle]
