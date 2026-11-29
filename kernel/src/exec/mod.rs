@@ -50,7 +50,7 @@ pub fn switch_to_scheduler() -> ! {
     process_kernel_thread::switch_to_main(ProcessPollResult::Pending);
 }
 
-pub fn yield_kernel_thread_to_scheduler() {
+pub fn yield_kernel_thread_to_scheduler() -> ! {
     unsafe {
         kernel_thread::switch_to_scheduler_thread();
     }
