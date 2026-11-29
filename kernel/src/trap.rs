@@ -10,7 +10,10 @@ use crate::exec::context_switch::{
     switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
 };
 use crate::exec::kernel_thread;
-use crate::exec::{self, current_thread, process_kernel_thread, syscall::handle_syscall};
+use crate::exec::{
+    self, current_thread, process_kernel_thread,
+    syscall::{handle_syscall, SyscallOutcome},
+};
 use crate::kernel::{handle_uart0_interrupt, handle_virtio0_interrupt};
 use crate::panic::has_panicked;
 use crate::platform::QemuVirtMachine;
@@ -375,9 +378,16 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
 
                 // TODO: interrupts on?
 
-                handle_syscall(proc);
+                match handle_syscall(proc) {
+                    SyscallOutcome::Proceed => {}
+                    SyscallOutcome::Exit(exit_code) => {
+                        mark_interrupt_handler_exit();
+                        exec::exit(exit_code)
+                    }
+                }
             }
             _ => {
+                mark_interrupt_handler_exit();
                 exec::fault(exc);
             }
         },

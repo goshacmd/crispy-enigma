@@ -1,6 +1,16 @@
-use super::{exit, process::Process};
+use super::process::Process;
 
-type SyscallHandler = unsafe fn(process: *mut Process) -> usize;
+pub enum SyscallOutcome {
+    Proceed,
+    Exit(usize /* exit code */),
+}
+
+enum HandlerOutcome {
+    Return(usize /* return code */),
+    Exit(usize /* exit code */),
+}
+
+type SyscallHandler = unsafe fn(process: *mut Process) -> HandlerOutcome;
 
 fn find_handler(a7: usize) -> Option<SyscallHandler> {
     match a7 {
@@ -13,38 +23,43 @@ fn find_handler(a7: usize) -> Option<SyscallHandler> {
 }
 
 // TODO: more complete set of well designed syscalls
-pub unsafe fn handle_syscall(process: *mut Process) {
+pub unsafe fn handle_syscall(process: *mut Process) -> SyscallOutcome {
     // a7 is going to be syscall ID, a0-a6 are syscall arguments
 
     let trapframe = (*process).trapframe_ptr();
 
     match find_handler((*trapframe).regs.a7) {
         Some(handler) => {
-            let return_code = handler(process);
-            // put syscall return value into a0 when done
-            (*trapframe).regs.a0 = return_code;
+            let outcome = handler(process);
+            match outcome {
+                HandlerOutcome::Return(return_code) => {
+                    // put syscall return value into a0 when done
+                    (*trapframe).regs.a0 = return_code;
+                    SyscallOutcome::Proceed
+                }
+                HandlerOutcome::Exit(exit_code) => SyscallOutcome::Exit(exit_code),
+            }
         }
         None => {
             println!("unknown syscall code {}", (*trapframe).regs.a7);
             (*trapframe).regs.a0 = 999; // fixme: -1?
+            SyscallOutcome::Proceed
         }
     }
 }
 
 // arg 0 - number to print
 // arg 1-6 - unused
-unsafe fn handle_sys_print(process: *mut Process) -> usize {
+unsafe fn handle_sys_print(process: *mut Process) -> HandlerOutcome {
     let trapframe = (*process).trapframe_ptr();
     let a0 = (*trapframe).regs.a0;
     println!("print call (pid {}): {}", (*process).pid, a0);
-    0
+    HandlerOutcome::Return(0)
 }
 
 // arg 0 - exit code
-unsafe fn handler_sys_exit(process: *mut Process) -> usize {
+unsafe fn handler_sys_exit(process: *mut Process) -> HandlerOutcome {
     let trapframe = (*process).trapframe_ptr();
     let exit_code = (*trapframe).regs.a0;
-
-    // TODO:
-    exit(exit_code);
+    HandlerOutcome::Exit(exit_code)
 }
