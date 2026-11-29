@@ -81,26 +81,26 @@ struct InterThreadCell<T: Sync> {
     inner: UnsafeCell<T>,
 }
 impl<T: Sync> InterThreadCell<T> {
-    pub const fn new(initial: T) -> Self {
+    const fn new(initial: T) -> Self {
         InterThreadCell {
             inner: UnsafeCell::new(initial),
         }
     }
 
     /// Returns previous value and replaces cell contents with `new_val`
-    pub fn replace(&self, new_val: T) -> T {
+    fn replace(&self, new_val: T) -> T {
         mem::replace(unsafe { &mut *self.inner.get() }, new_val)
     }
 
     /// Replaces cell contents and drops previous value
-    pub fn set(&self, new_val: T) {
+    fn set(&self, new_val: T) {
         let old = self.replace(new_val);
         drop(old);
     }
 }
 impl<T: Sync + Copy> InterThreadCell<T> {
     /// Returns a copy
-    pub fn get(&self) -> T {
+    fn get(&self) -> T {
         unsafe { *self.inner.get() }
     }
 }
@@ -110,7 +110,7 @@ pub struct ThreadLocal<T> {
     inner: UnsafeCell<T>,
 }
 impl<T> ThreadLocal<T> {
-    pub const fn new(initial: T) -> Self {
+    const fn new(initial: T) -> Self {
         ThreadLocal {
             inner: UnsafeCell::new(initial),
         }
@@ -355,7 +355,9 @@ pub mod scheduler_thread {
         hart_exec.pop_kernel_thread();
     }
 
-    pub fn run_process_for_timeslice(process_ptr: *mut Process) -> ProcessPollResult {
+    pub(in super::super) fn run_process_for_timeslice(
+        process_ptr: *mut Process,
+    ) -> ProcessPollResult {
         interrupts_off();
 
         current_thread::get_current_thread_interrupts_status().with(|int_status| {
@@ -371,7 +373,7 @@ pub mod scheduler_thread {
         })
     }
 
-    pub fn run_worker_thread_for_timeslice(kernel_thread_ptr: *mut KernelThread) {
+    pub(in super::super) fn run_worker_thread_for_timeslice(kernel_thread_ptr: *mut KernelThread) {
         interrupts_off();
 
         // TODO: is this needed in case of worker threads?
@@ -399,7 +401,7 @@ pub mod kernel_thread {
     use super::{get_current_hart_exec_state, KernelThread};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
-    pub unsafe fn switch_to_scheduler_thread() -> ! {
+    pub(in super::super) unsafe fn switch_to_scheduler_thread() -> ! {
         let exec_state = get_current_hart_exec_state();
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
@@ -422,7 +424,7 @@ pub mod kernel_thread {
         kernel_thread
     }
 
-    pub fn switch_to_kernel_thread_first_time() -> ! {
+    pub(in super::super) fn switch_to_kernel_thread_first_time() -> ! {
         interrupts_off();
 
         activate_kernel_thread_interrupt_handler();
@@ -445,7 +447,7 @@ pub mod kernel_thread {
         }
     }
 
-    pub extern "C" fn thread_start() -> ! {
+    pub(super) extern "C" fn thread_start() -> ! {
         let thread_ptr = get_current_kernel_thread();
         unsafe {
             let entry_fn = (*thread_ptr).entry;
@@ -492,7 +494,7 @@ pub mod process_kernel_thread {
         fence(Ordering::SeqCst);
     }
 
-    pub fn switch_to_main(poll_result: ProcessPollResult) -> ! {
+    pub(in super::super) fn switch_to_main(poll_result: ProcessPollResult) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
         }
@@ -515,7 +517,7 @@ pub mod process_kernel_thread {
         unreachable!();
     }
 
-    pub fn switch_to_user_mode() -> ! {
+    pub(in super::super) fn switch_to_user_mode() -> ! {
         // interrupt handling will resume once we're in user mode
         interrupts_off();
         // while in user mode, use a different interrupt handler
@@ -547,23 +549,26 @@ fn get_current_hart_exec_state() -> &'static HartExecutionState {
     &HART_EXECUTION_STATE.get()
 }
 
-#[inline]
-pub fn is_in_interrupt_handler() -> bool {
-    get_current_hart_exec_state()
-        .is_in_interrupt_handler
-        .load(Ordering::Acquire)
-}
+pub(super) struct CurrentHartInterruptHandlerState;
+impl CurrentHartInterruptHandlerState {
+    #[inline]
+    pub(super) fn is_in_interrupt_handler() -> bool {
+        get_current_hart_exec_state()
+            .is_in_interrupt_handler
+            .load(Ordering::Acquire)
+    }
 
-#[inline]
-pub fn mark_interrupt_handler_entry() {
-    get_current_hart_exec_state()
-        .is_in_interrupt_handler
-        .store(true, Ordering::Release);
-}
+    #[inline]
+    pub(super) fn mark_interrupt_handler_entry() {
+        get_current_hart_exec_state()
+            .is_in_interrupt_handler
+            .store(true, Ordering::Release);
+    }
 
-#[inline]
-pub fn mark_interrupt_handler_exit() {
-    get_current_hart_exec_state()
-        .is_in_interrupt_handler
-        .store(false, Ordering::Release);
+    #[inline]
+    pub(super) fn mark_interrupt_handler_exit() {
+        get_current_hart_exec_state()
+            .is_in_interrupt_handler
+            .store(false, Ordering::Release);
+    }
 }

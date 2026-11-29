@@ -17,13 +17,13 @@ use rrosfs::FsApi;
 // TODO: proper executor, etc
 // TODO: make scheduler only run this thread when at least one task is ready to be run?
 
-pub fn get_current_worker_task_id() -> Option<WorkerTaskId> {
+fn get_current_worker_task_id() -> Option<WorkerTaskId> {
     // TODO:
     todo!("make it work, need to be able if worker thread is currently running");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct WorkerTaskId(usize);
+struct WorkerTaskId(usize);
 fn get_next_worker_task_id() -> WorkerTaskId {
     static NEXT_TID: AtomicUsize = AtomicUsize::new(1);
 
@@ -135,7 +135,7 @@ impl Executor {
     }
 }
 
-pub fn worker_thread() -> ! {
+pub(super) fn worker_thread() -> ! {
     println!("worker on hart {}", get_hartid()); // FIXME
 
     let mut executor = Executor::new();

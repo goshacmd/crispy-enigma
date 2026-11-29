@@ -29,7 +29,7 @@ pub enum ProcessCreationError {
 // TODO: priorities?
 // TODO: limit max number of processes
 const INITIAL_QUEUE_CAPACITY: usize = 16;
-pub struct RoundRobinScheduler {
+pub(super) struct RoundRobinScheduler {
     worker_thread: Spinlock<KernelThread>,
     // TODO: RwLock might be an even better fit?
     // TODO: something lighter/more specialized than Arc?
@@ -40,7 +40,7 @@ pub struct RoundRobinScheduler {
     queue: Spinlock<VecDeque<ProcessId>>, // only runnable processes end up here
 }
 impl RoundRobinScheduler {
-    pub fn new() -> RoundRobinScheduler {
+    pub(super) fn new() -> RoundRobinScheduler {
         RoundRobinScheduler {
             worker_thread: Spinlock::new(
                 KernelThread::new(worker_thread, vm::worker_thread_stack_start()),
@@ -54,7 +54,7 @@ impl RoundRobinScheduler {
         }
     }
 
-    pub fn add_process(&self, process: Process) -> Result<(), ProcessCreationError> {
+    pub(super) fn add_process(&self, process: Process) -> Result<(), ProcessCreationError> {
         let pid = process.pid;
         self.process_map
             .lock()
@@ -74,7 +74,7 @@ impl RoundRobinScheduler {
         self.queue.lock().push_back(pid)
     }
 
-    pub fn scheduler(&self) -> ! {
+    pub(super) fn scheduler(&self) -> ! {
         let hartid = get_hartid();
 
         loop {

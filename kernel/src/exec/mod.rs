@@ -9,6 +9,7 @@ mod scheduler;
 pub mod syscall;
 pub mod worker;
 
+use hart_exec_state::CurrentHartInterruptHandlerState;
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
@@ -79,15 +80,15 @@ impl Hart {
     }
 
     pub fn is_in_interrupt_handler(&self) -> bool {
-        hart_exec_state::is_in_interrupt_handler()
+        CurrentHartInterruptHandlerState::is_in_interrupt_handler()
     }
 
     pub fn in_kernel_trap_handler_and_switch(&self, cb: impl FnOnce() -> KernelTrapOutcome) -> ! {
-        hart_exec_state::mark_interrupt_handler_entry();
+        CurrentHartInterruptHandlerState::mark_interrupt_handler_entry();
         let outcome = cb();
         match outcome {
             KernelTrapOutcome::ResumeKernel(regs) => {
-                hart_exec_state::mark_interrupt_handler_exit();
+                CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
                 unsafe {
                     context_switch::restore_kernel_registers_and_sret(regs);
                 }
@@ -99,17 +100,17 @@ impl Hart {
         &self,
         cb: impl FnOnce() -> ExeKernelThreadTrapOutcome,
     ) -> ! {
-        hart_exec_state::mark_interrupt_handler_entry();
+        CurrentHartInterruptHandlerState::mark_interrupt_handler_entry();
         let outcome = cb();
         match outcome {
             ExeKernelThreadTrapOutcome::YieldToScheduler => {
-                hart_exec_state::mark_interrupt_handler_exit();
+                CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
                 unsafe {
                     kernel_thread::switch_to_scheduler_thread();
                 }
             }
             ExeKernelThreadTrapOutcome::SwitchKernelThreadFirstTime => {
-                hart_exec_state::mark_interrupt_handler_exit();
+                CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
                 // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
                 // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
                 kernel_thread::switch_to_kernel_thread_first_time();
@@ -121,23 +122,23 @@ impl Hart {
         &self,
         cb: impl FnOnce() -> ExeUserTrapOutcome,
     ) -> ! {
-        hart_exec_state::mark_interrupt_handler_entry();
+        CurrentHartInterruptHandlerState::mark_interrupt_handler_entry();
         let outcome = cb();
         match outcome {
             ExeUserTrapOutcome::YieldToScheduler => {
-                hart_exec_state::mark_interrupt_handler_exit();
+                CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
                 process_kernel_thread::switch_to_main(ProcessPollResult::Pending);
             }
             ExeUserTrapOutcome::ExitProcess(exit_code) => {
-                hart_exec_state::mark_interrupt_handler_exit();
+                CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
                 Self::exit_process(exit_code);
             }
             ExeUserTrapOutcome::FaultProcess(exception) => {
-                hart_exec_state::mark_interrupt_handler_exit();
+                CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
                 Self::fault_process(exception);
             }
             ExeUserTrapOutcome::SwitchToUser => {
-                hart_exec_state::mark_interrupt_handler_exit();
+                CurrentHartInterruptHandlerState::mark_interrupt_handler_exit();
                 // FIXME: why can't this just be restore_kernel_registers_and_sret?
                 process_kernel_thread::switch_to_user_mode();
             }

@@ -7,7 +7,7 @@ use crate::memory::VirtualAddress;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 /// Describes the registers that are preserved when kernel threads yield to each other.
-pub struct KernelThreadYieldContext {
+pub(super) struct KernelThreadYieldContext {
     pub ra: usize, // 0
     pub sp: usize, // 8
 
@@ -141,7 +141,7 @@ impl Trapframe {
 }
 
 #[inline]
-pub unsafe fn yield_hart_to_kernel_thread(
+pub(super) unsafe fn yield_hart_to_kernel_thread(
     old: *mut KernelThreadYieldContext,
     new: *const KernelThreadYieldContext,
 ) {
@@ -149,7 +149,7 @@ pub unsafe fn yield_hart_to_kernel_thread(
 }
 
 #[inline]
-pub unsafe fn restore_kernel_thread(dest: *mut KernelThreadYieldContext) {
+pub(super) unsafe fn restore_kernel_thread(dest: *mut KernelThreadYieldContext) {
     unsafe { _switch_hart_kernel_thread_yield_context_without_saving(dest) }
 }
 
@@ -366,12 +366,12 @@ extern "C" {
 }
 
 #[inline]
-pub unsafe fn restore_user_registers_and_sret(regs: *const CPURegisters) -> ! {
+pub(super) unsafe fn restore_user_registers_and_sret(regs: *const CPURegisters) -> ! {
     _restore_user_registers_and_sret(regs)
 }
 
 #[inline]
-pub unsafe fn restore_kernel_registers_and_sret(regs: *const CPURegisters) -> ! {
+pub(super) unsafe fn restore_kernel_registers_and_sret(regs: *const CPURegisters) -> ! {
     _restore_kernel_registers_and_sret(regs)
 }
 

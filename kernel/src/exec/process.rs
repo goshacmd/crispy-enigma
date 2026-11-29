@@ -1,14 +1,14 @@
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use crate::memory::{vm, PhysicalAddress, PPN};
+use crate::memory::{vm, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
 
 use super::{context_switch::Trapframe, ProcessTrampolineKernelThread};
 
 /// Represents the result of running a process for a single timeslice
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ProcessPollResult {
+pub(super) enum ProcessPollResult {
     Pending,              // should run again
     Completed(usize),     // exited - with code
     Failed(CPUException), // ran into a CPU fault
@@ -28,14 +28,14 @@ impl core::fmt::Display for ProcessId {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
-pub enum ProcessStatus {
+pub(super) enum ProcessStatus {
     Runnable,
     Running,
     Dead(ProcessTerminationCause),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
-pub enum ProcessTerminationCause {
+pub(super) enum ProcessTerminationCause {
     Exit(usize), // exit code
     Fault(CPUException),
 }
@@ -49,7 +49,7 @@ fn get_next_pid() -> ProcessId {
 
 pub struct Process {
     pub pid: ProcessId,
-    pub status: ProcessStatus,
+    pub(super) status: ProcessStatus,
     memory: vm::ProcessVirtualMemory,
     trapframe: Box<Trapframe>,
     kernel_trampoline_thread: ProcessTrampolineKernelThread,
@@ -85,7 +85,7 @@ impl Drop for Process {
 }
 
 // TODO: clean up memory if any stage of process creation fails
-pub fn create_process(program_code_buf: vm::PhysicalBuf<'_>) -> Process {
+pub(super) fn create_process(program_code_buf: vm::PhysicalBuf<'_>) -> Process {
     let program = vm::Program::new(program_code_buf);
     let memory = vm::ProcessVirtualMemory::new_with_program(program)
         .expect("could not allocate memory for the process");
