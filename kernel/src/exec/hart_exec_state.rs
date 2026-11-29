@@ -363,8 +363,7 @@ pub(in super::super) mod scheduler_thread {
         current_thread::get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
             if num_pauses > 1 {
-                println!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", num_pauses);
-                loop {}
+                panic!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", num_pauses);
             }
         });
 
@@ -382,8 +381,7 @@ pub(in super::super) mod scheduler_thread {
         current_thread::get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
             if num_pauses > 1 {
-                println!("scheduler thread cannot hold more than one lock (for thread struct itself) across context switches, found: {} locks", num_pauses);
-                loop {}
+                panic!("scheduler thread cannot hold more than one lock (for thread struct itself) across context switches, found: {} locks", num_pauses);
             }
         });
 
@@ -453,8 +451,10 @@ pub mod kernel_thread {
             let entry_fn = (*thread_ptr).entry;
             entry_fn();
         }
-        panic!("kernel threads are not supposed to finish");
-        loop {}
+        #[allow(unreachable_code)]
+        {
+            panic!("kernel threads are not supposed to finish");
+        }
         // TODO: allow threads to finish instead of running forever
     }
 }
@@ -508,8 +508,7 @@ pub mod process_kernel_thread {
             // );
             // prints "1, true" and yet the conditional branch does not run
             if int_status.num_pauses > 0 {
-                println!("process kernel thread cannot hold any locks across switches to main thread, found: {} locks", int_status.num_pauses);
-                loop {}
+                panic!("process kernel thread cannot hold any locks across switches to main thread, found: {} locks", int_status.num_pauses);
             }
         });
 

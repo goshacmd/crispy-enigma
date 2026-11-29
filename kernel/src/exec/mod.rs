@@ -149,17 +149,19 @@ impl Hart {
         // TODO: clean up process memory
         // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
         process_kernel_thread::switch_to_main(ProcessPollResult::Completed(exit_code));
-        // will never return
-        println!("zombie");
-        loop {}
+        #[allow(unreachable_code)]
+        {
+            unreachable!("zombie");
+        }
     }
 
     unsafe fn fault_process(exception: CPUException) -> ! {
         // TODO: clean up process memory
         // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
         process_kernel_thread::switch_to_main(ProcessPollResult::Failed(exception));
-        // will never return
-        println!("zombie");
-        loop {}
+        #[allow(unreachable_code)]
+        {
+            unreachable!("zombie");
+        }
     }
 }

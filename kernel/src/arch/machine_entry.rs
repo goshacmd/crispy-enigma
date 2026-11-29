@@ -109,6 +109,7 @@ extern "C" fn _machine_start(_hartid: u64, fdt: *const u8) -> ! {
         mret();
     }
 
+    #[allow(unreachable_code)]
     loop {}
 }
 
