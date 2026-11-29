@@ -3,7 +3,6 @@ use core::mem;
 use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
-use crate::share::hart_local;
 use crate::trap::ThreadInterruptsStatus;
 
 use super::context_switch::{KernelThreadYieldContext, Trapframe};
@@ -136,14 +135,14 @@ impl<T> ThreadLocal<T> {
 /// Represents the current status of a hart, which includes:
 /// 1) saved thread context of main (scheduler) kernel thread, which there is only one per hart
 /// 2) the task (process) that is currently being executed, if any
-struct HartExecutionState {
+pub(super) struct HartExecutionState {
     current: InterThreadCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: SchedulerThread,
     is_in_interrupt_handler: AtomicBool,
 }
 impl HartExecutionState {
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         HartExecutionState {
             current: InterThreadCell::new(CurrentExecutionState::Scheduler),
             scheduler_thread: SchedulerThread::new(),
@@ -220,6 +219,25 @@ impl HartExecutionState {
         let process_ptr = self.current_process_ptr().expect("no current process");
         unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ }
     }
+
+    #[inline]
+    pub(super) fn is_in_interrupt_handler(&self) -> bool {
+        let in_handler = self.is_in_interrupt_handler.load(Ordering::Relaxed);
+        compiler_fence(Ordering::SeqCst);
+        in_handler
+    }
+
+    #[inline]
+    pub(super) fn mark_interrupt_handler_entry(&self) {
+        self.is_in_interrupt_handler.store(true, Ordering::Relaxed);
+        compiler_fence(Ordering::SeqCst);
+    }
+
+    #[inline]
+    pub(super) fn mark_interrupt_handler_exit(&self) {
+        self.is_in_interrupt_handler.store(false, Ordering::Relaxed);
+        compiler_fence(Ordering::SeqCst);
+    }
 }
 unsafe impl Sync for HartExecutionState {}
 
@@ -271,14 +289,15 @@ unsafe impl Sync for CurrentExecutionState {}
 
 /// Utilities that make sense on any kernel thread
 pub mod current_thread {
+    use super::super::get_hart;
     use super::{
-        get_current_hart_exec_state, CurrentExecutionState, ExecutingProcess, ExecutingThread,
-        ThreadInterruptsStatus, ThreadLocal,
+        CurrentExecutionState, ExecutingProcess, ExecutingThread, ThreadInterruptsStatus,
+        ThreadLocal,
     };
 
     // 'static within current thread's execution context, since it exists as long as the thread dose
     pub fn get_current_thread_interrupts_status() -> &'static ThreadLocal<ThreadInterruptsStatus> {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         match exec_state.current.get() {
             CurrentExecutionState::Process(ExecutingProcess::Running(process_ptr)) => {
                 &unsafe { &*process_ptr }
@@ -301,13 +320,12 @@ pub(in super::super) mod scheduler_thread {
     use crate::trap::interrupts_off;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
-    use super::{
-        current_thread, get_current_hart_exec_state, KernelThread, Process, ProcessPollResult,
-    };
+    use super::super::get_hart;
+    use super::{current_thread, KernelThread, Process, ProcessPollResult};
 
     /// Will return once process kernel thread yields
     unsafe fn switch_to_user_process() {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
         let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
@@ -318,7 +336,7 @@ pub(in super::super) mod scheduler_thread {
 
     /// Will return once kernel thread yields
     unsafe fn switch_to_kernel_thread() {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
         let kernel_thread_context = exec_state.get_current_kernel_thread_yield_context_ptr();
 
@@ -331,7 +349,7 @@ pub(in super::super) mod scheduler_thread {
     where
         F: FnOnce() -> (),
     {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         exec_state.put_process(process_ptr);
         // TODO: asid management
         vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
@@ -347,7 +365,7 @@ pub(in super::super) mod scheduler_thread {
     where
         F: FnOnce() -> (),
     {
-        let hart_exec = get_current_hart_exec_state();
+        let hart_exec = &get_hart().execution_state; // FIXME
         hart_exec.put_kernel_thread(kernel_thread_ptr);
 
         f();
@@ -398,11 +416,12 @@ pub mod kernel_thread {
     use crate::trap::{activate_kernel_thread_interrupt_handler, interrupts_off};
 
     use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
-    use super::{get_current_hart_exec_state, KernelThread};
+    use super::super::get_hart;
+    use super::KernelThread;
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
     pub(in super::super) unsafe fn switch_to_scheduler_thread() -> ! {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
         exec_state.pop_kernel_thread();
@@ -415,7 +434,7 @@ pub mod kernel_thread {
 
     // TODO: make private
     pub fn get_current_kernel_thread() -> *mut KernelThread {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         let kernel_thread = exec_state
             .current
             .get()
@@ -471,10 +490,11 @@ pub mod process_kernel_thread {
     use super::super::context_switch::{
         restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
-    use super::{current_thread, get_current_hart_exec_state, Process, ProcessPollResult};
+    use super::super::get_hart;
+    use super::{current_thread, Process, ProcessPollResult};
 
     pub fn get_current_process_ptr() -> *mut Process {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         exec_state
             .current_process_ptr()
             .expect("no current process")
@@ -482,7 +502,7 @@ pub mod process_kernel_thread {
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
     unsafe fn switch_to_scheduler_thread(poll_result: ProcessPollResult) {
-        let exec_state = get_current_hart_exec_state();
+        let exec_state = &get_hart().execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
         exec_state.set_poll_result(poll_result);
@@ -533,43 +553,5 @@ pub mod process_kernel_thread {
         s_csr::set_sepc(pc as u64);
 
         restore_user_registers_and_sret(&(*trapframe_ptr).regs as *const _);
-    }
-}
-
-// one per hart
-hart_local! {
-    static ref HART_EXECUTION_STATE: HartExecutionState = HartExecutionState::new();
-}
-// `HART_EXECUTION_STATES` is not meant to be used directly, but via this getter fn
-#[inline]
-fn get_current_hart_exec_state() -> &'static HartExecutionState {
-    &HART_EXECUTION_STATE.get()
-}
-
-pub(super) struct CurrentHartInterruptHandlerState;
-impl CurrentHartInterruptHandlerState {
-    #[inline]
-    pub(super) fn is_in_interrupt_handler() -> bool {
-        let in_handler = get_current_hart_exec_state()
-            .is_in_interrupt_handler
-            .load(Ordering::Relaxed);
-        compiler_fence(Ordering::SeqCst);
-        in_handler
-    }
-
-    #[inline]
-    pub(super) fn mark_interrupt_handler_entry() {
-        get_current_hart_exec_state()
-            .is_in_interrupt_handler
-            .store(true, Ordering::Relaxed);
-        compiler_fence(Ordering::SeqCst);
-    }
-
-    #[inline]
-    pub(super) fn mark_interrupt_handler_exit() {
-        get_current_hart_exec_state()
-            .is_in_interrupt_handler
-            .store(false, Ordering::Relaxed);
-        compiler_fence(Ordering::SeqCst);
     }
 }
