@@ -3,10 +3,13 @@ use core::mem;
 use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
-use crate::trap::ThreadInterruptsStatus;
+use crate::trap::{
+    activate_kernel_interrupt_handler, stop_hart_if_panicked, ThreadInterruptsStatus,
+};
 
-use super::context_switch::{KernelThreadYieldContext, Trapframe};
+use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
 use super::process::{Process, ProcessPollResult};
+use super::Hart;
 
 // TODO: let threads finish + return values
 
@@ -236,13 +239,13 @@ impl HartExecutionState {
     }
 
     #[inline]
-    pub(super) fn mark_interrupt_handler_entry(&self) {
+    fn mark_interrupt_handler_entry(&self) {
         self.is_in_interrupt_handler.store(true, Ordering::Relaxed);
         compiler_fence(Ordering::SeqCst);
     }
 
     #[inline]
-    pub(super) fn mark_interrupt_handler_exit(&self) {
+    fn mark_interrupt_handler_exit(&self) {
         self.is_in_interrupt_handler.store(false, Ordering::Relaxed);
         compiler_fence(Ordering::SeqCst);
     }
@@ -321,11 +324,11 @@ pub(super) mod current_thread {
 }
 
 pub struct SchedulerCtx {
-    hart: &'static super::Hart,
+    hart: &'static Hart,
 }
 
 impl SchedulerCtx {
-    pub(super) fn new(hart: &'static super::Hart) -> Self {
+    pub(super) unsafe fn new(hart: &'static Hart) -> Self {
         SchedulerCtx { hart }
     }
 
@@ -337,6 +340,111 @@ impl SchedulerCtx {
 
     pub(super) fn run_process(&mut self, process: &mut Process) -> ProcessPollResult {
         unsafe { scheduler_thread::run_process_for_timeslice(self.hart, process as *mut _) }
+    }
+}
+
+pub struct SchedulerTrapCtx<'a> {
+    hart: &'a Hart,
+}
+
+impl<'a> SchedulerTrapCtx<'a> {
+    pub(super) unsafe fn enter(hart: &'a Hart) -> Self {
+        hart.execution_state.mark_interrupt_handler_entry();
+        // no need to activate kernel trap handler
+        stop_hart_if_panicked();
+        SchedulerTrapCtx { hart }
+    }
+
+    pub(super) fn resume_kernel(self, regs: *mut CPURegisters) -> ! {
+        self.hart.execution_state.mark_interrupt_handler_exit();
+        unsafe {
+            context_switch::restore_kernel_registers_and_sret(regs);
+        }
+    }
+}
+
+impl<'a> Drop for SchedulerTrapCtx<'a> {
+    fn drop(&mut self) {
+        panic!("kernel scheduler trap state must be transitioned into another");
+    }
+}
+
+pub struct KernelThreadTrapCtx<'a> {
+    hart: &'a Hart,
+}
+
+impl<'a> KernelThreadTrapCtx<'a> {
+    pub(super) unsafe fn enter(hart: &'a Hart) -> Self {
+        hart.execution_state.mark_interrupt_handler_entry();
+        activate_kernel_interrupt_handler();
+        stop_hart_if_panicked();
+        KernelThreadTrapCtx { hart }
+    }
+
+    pub(super) fn get_kernel_thread(&self) -> *mut KernelThread {
+        kernel_thread::get_current_kernel_thread()
+    }
+
+    pub(super) fn switch_to_scheduler(self) -> ! {
+        self.hart.execution_state.mark_interrupt_handler_exit();
+        unsafe {
+            kernel_thread::switch_to_scheduler_thread();
+        }
+    }
+
+    pub(super) fn switch_to_kernel_thread(self) -> ! {
+        self.hart.execution_state.mark_interrupt_handler_exit();
+        // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
+        // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
+        unsafe {
+            kernel_thread::switch_to_kernel_thread_first_time();
+        }
+    }
+}
+
+impl<'a> Drop for KernelThreadTrapCtx<'a> {
+    fn drop(&mut self) {
+        panic!("kernel thread trap state must be transitioned into another");
+    }
+}
+
+pub struct UserProcessKernelThreadTrapCtx<'a> {
+    hart: &'a Hart,
+}
+
+impl<'a> UserProcessKernelThreadTrapCtx<'a> {
+    pub(super) unsafe fn enter(hart: &'a Hart) -> Self {
+        hart.execution_state.mark_interrupt_handler_entry();
+        activate_kernel_interrupt_handler();
+        stop_hart_if_panicked();
+        UserProcessKernelThreadTrapCtx { hart }
+    }
+
+    pub(super) fn get_process_ptr(&self) -> *mut Process {
+        process_kernel_thread::get_current_process_ptr()
+    }
+
+    pub(super) fn switch_to_scheduler(self, poll_result: ProcessPollResult) -> ! {
+        self.hart.execution_state.mark_interrupt_handler_exit();
+        // TODO: clean up process memory on Completed or Failed
+        // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
+        unsafe {
+            process_kernel_thread::switch_to_main(poll_result);
+        }
+    }
+
+    pub(super) fn switch_to_user(self) -> ! {
+        self.hart.execution_state.mark_interrupt_handler_exit();
+        // FIXME: why can't this just be restore_kernel_registers_and_sret?
+        unsafe {
+            process_kernel_thread::switch_to_user_mode();
+        }
+    }
+}
+
+impl<'a> Drop for UserProcessKernelThreadTrapCtx<'a> {
+    fn drop(&mut self) {
+        panic!("user process kernel thread trap state must be transitioned into another");
     }
 }
 
@@ -439,7 +547,7 @@ mod scheduler_thread {
     }
 }
 
-pub(super) mod kernel_thread {
+mod kernel_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::riscv::s_csr;
@@ -509,7 +617,7 @@ pub(super) mod kernel_thread {
 }
 
 /// Utilities that only make sense when we're in process kernel thread
-pub(super) mod process_kernel_thread {
+mod process_kernel_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::riscv::s_csr;

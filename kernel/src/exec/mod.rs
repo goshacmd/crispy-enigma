@@ -1,9 +1,8 @@
+use crate::exec::hart_exec_state::UserProcessKernelThreadTrapCtx;
 use crate::program_loader;
 use crate::riscv::s_csr::Exception as CPUException;
 use crate::share::{hart_local, Global};
-use crate::trap::{
-    activate_kernel_interrupt_handler, stop_hart_if_panicked, ThreadInterruptsStatus,
-};
+use crate::trap::ThreadInterruptsStatus;
 
 pub mod context_switch;
 mod hart_exec_state;
@@ -13,7 +12,7 @@ pub mod syscall;
 mod worker;
 
 use hart_exec_state::{
-    current_thread, kernel_thread, process_kernel_thread, HartExecutionState, SchedulerCtx,
+    current_thread, HartExecutionState, KernelThreadTrapCtx, SchedulerCtx, SchedulerTrapCtx,
 };
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
@@ -95,15 +94,10 @@ impl Hart {
         &self,
         cb: impl FnOnce() -> KernelTrapOutcome,
     ) -> ! {
-        self.execution_state.mark_interrupt_handler_entry();
-        // no need to activate kernel trap handler
-        stop_hart_if_panicked();
+        let scheduler_trap_ctx = SchedulerTrapCtx::enter(&self);
         let outcome = cb();
         match outcome {
-            KernelTrapOutcome::ResumeKernel(regs) => {
-                self.execution_state.mark_interrupt_handler_exit();
-                context_switch::restore_kernel_registers_and_sret(regs);
-            }
+            KernelTrapOutcome::ResumeKernel(regs) => scheduler_trap_ctx.resume_kernel(regs),
         }
     }
 
@@ -111,20 +105,14 @@ impl Hart {
         &self,
         cb: impl FnOnce(*mut hart_exec_state::KernelThread) -> ExeKernelThreadTrapOutcome,
     ) -> ! {
-        self.execution_state.mark_interrupt_handler_entry();
-        activate_kernel_interrupt_handler();
-        stop_hart_if_panicked();
-        let outcome = cb(kernel_thread::get_current_kernel_thread());
+        let kernel_thread_trap_ctx = KernelThreadTrapCtx::enter(&self);
+        let outcome = cb(kernel_thread_trap_ctx.get_kernel_thread());
         match outcome {
             ExeKernelThreadTrapOutcome::YieldToScheduler => {
-                self.execution_state.mark_interrupt_handler_exit();
-                kernel_thread::switch_to_scheduler_thread();
+                kernel_thread_trap_ctx.switch_to_scheduler()
             }
             ExeKernelThreadTrapOutcome::SwitchKernelThreadFirstTime => {
-                self.execution_state.mark_interrupt_handler_exit();
-                // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
-                // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
-                kernel_thread::switch_to_kernel_thread_first_time();
+                kernel_thread_trap_ctx.switch_to_kernel_thread()
             }
         }
     }
@@ -133,40 +121,31 @@ impl Hart {
         &self,
         cb: impl FnOnce(*mut process::Process) -> ExeUserTrapOutcome,
     ) -> ! {
-        self.execution_state.mark_interrupt_handler_entry();
-        activate_kernel_interrupt_handler();
-        stop_hart_if_panicked();
-        let outcome = cb(process_kernel_thread::get_current_process_ptr());
+        let user_process_trap_ctx = UserProcessKernelThreadTrapCtx::enter(self);
+        let outcome = cb(user_process_trap_ctx.get_process_ptr());
         match outcome {
             ExeUserTrapOutcome::YieldToScheduler => {
-                self.execution_state.mark_interrupt_handler_exit();
-                process_kernel_thread::switch_to_main(ProcessPollResult::Pending);
+                user_process_trap_ctx.switch_to_scheduler(ProcessPollResult::Pending)
             }
             ExeUserTrapOutcome::ExitProcess(exit_code) => {
-                self.execution_state.mark_interrupt_handler_exit();
                 // TODO: clean up process memory
                 // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-                process_kernel_thread::switch_to_main(ProcessPollResult::Completed(exit_code));
+                user_process_trap_ctx.switch_to_scheduler(ProcessPollResult::Completed(exit_code));
                 #[allow(unreachable_code)]
                 {
                     unreachable!("zombie");
                 }
             }
             ExeUserTrapOutcome::FaultProcess(exception) => {
-                self.execution_state.mark_interrupt_handler_exit();
                 // TODO: clean up process memory
                 // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-                process_kernel_thread::switch_to_main(ProcessPollResult::Failed(exception));
+                user_process_trap_ctx.switch_to_scheduler(ProcessPollResult::Failed(exception));
                 #[allow(unreachable_code)]
                 {
                     unreachable!("zombie");
                 }
             }
-            ExeUserTrapOutcome::SwitchToUser => {
-                self.execution_state.mark_interrupt_handler_exit();
-                // FIXME: why can't this just be restore_kernel_registers_and_sret?
-                process_kernel_thread::switch_to_user_mode();
-            }
+            ExeUserTrapOutcome::SwitchToUser => user_process_trap_ctx.switch_to_user(),
         }
     }
 
@@ -177,6 +156,6 @@ impl Hart {
     }
 
     pub fn _construct_scheduler_ctx_(&'static self) -> SchedulerCtx {
-        SchedulerCtx::new(&self)
+        unsafe { SchedulerCtx::new(&self) }
     }
 }
