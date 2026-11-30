@@ -550,7 +550,7 @@ mod kernel_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::riscv::s_csr;
-    use crate::trap::{activate_kernel_thread_interrupt_handler, interrupts_off};
+    use crate::trap::{activate_kernel_thread_interrupt_handler, bare_interrupts_off};
 
     use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
     use super::super::get_hart;
@@ -581,7 +581,7 @@ mod kernel_thread {
     }
 
     pub(in super::super) unsafe fn switch_to_kernel_thread_first_time() -> ! {
-        interrupts_off();
+        bare_interrupts_off();
 
         activate_kernel_thread_interrupt_handler();
 
@@ -621,7 +621,7 @@ mod process_kernel_thread {
 
     use crate::riscv::s_csr;
     use crate::trap::{
-        activate_user_process_interrupt_handler, interrupts_enabled, interrupts_off,
+        activate_user_process_interrupt_handler, bare_interrupts_off, interrupts_enabled,
     };
 
     use super::super::context_switch::{
@@ -675,7 +675,7 @@ mod process_kernel_thread {
 
     pub(in super::super) unsafe fn switch_to_user_mode() -> ! {
         // interrupt handling will resume once we're in user mode
-        interrupts_off();
+        bare_interrupts_off();
         // while in user mode, use a different interrupt handler
         activate_user_process_interrupt_handler();
         // return to user mode with interrupts enabled

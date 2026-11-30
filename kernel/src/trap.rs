@@ -32,7 +32,7 @@ pub fn init_hart() {
         crate::platform::QemuVirtMachine::interrupt_stack_for_hart(hartid).top;
     setup_interrupt_stack(hart_trap_stack, hartid as usize);
 
-    interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
+    bare_interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
 }
 
 pub fn activate_kernel_interrupt_handler() {
@@ -92,12 +92,12 @@ pub fn interrupts_enabled() -> bool {
 
 #[inline]
 /// Enables device interrupts
-pub fn interrupts_on() {
+fn bare_interrupts_on() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(true));
 }
 #[inline]
 /// Disables device interrupts
-pub fn interrupts_off() {
+pub fn bare_interrupts_off() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
 }
 
@@ -107,7 +107,7 @@ pub struct BasicInterruptPause {
 }
 impl BasicInterruptPause {
     pub fn pause() -> Self {
-        interrupts_off();
+        bare_interrupts_off();
         BasicInterruptPause {
             _phantom: core::marker::PhantomData,
         }
@@ -115,7 +115,7 @@ impl BasicInterruptPause {
 
     pub fn resume(self) {
         mem::forget(self);
-        interrupts_on();
+        bare_interrupts_on();
     }
 }
 impl Drop for BasicInterruptPause {
@@ -181,7 +181,7 @@ pub fn pause_interrupts() -> InterruptPauseGuard {
 fn _pause_interrupts() {
     let old = interrupts_enabled();
 
-    interrupts_off();
+    bare_interrupts_off();
 
     get_hart()
         .get_current_thread_interrupts_status()
@@ -208,7 +208,7 @@ fn _unpause_interrupts() {
             int_status.num_pauses -= 1;
 
             if int_status.num_pauses == 0 && int_status.prev_interrupts_enabled {
-                interrupts_on();
+                bare_interrupts_on();
             }
         });
 }
