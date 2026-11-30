@@ -149,7 +149,7 @@ pub(super) unsafe fn yield_hart_to_kernel_thread(
 }
 
 #[inline]
-pub(super) unsafe fn restore_kernel_thread(dest: *mut KernelThreadYieldContext) {
+pub(super) unsafe fn restore_kernel_thread(dest: *mut KernelThreadYieldContext) -> ! {
     unsafe { _switch_hart_kernel_thread_yield_context_without_saving(dest) }
 }
 
@@ -219,7 +219,9 @@ extern "C" {
         new: *const KernelThreadYieldContext,
     );
 
-    fn _switch_hart_kernel_thread_yield_context_without_saving(dest: *mut KernelThreadYieldContext);
+    fn _switch_hart_kernel_thread_yield_context_without_saving(
+        dest: *mut KernelThreadYieldContext,
+    ) -> !;
 }
 
 // when switching from user process to kernel (via interrupts), we should restore `gp` register

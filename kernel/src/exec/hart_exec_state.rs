@@ -47,7 +47,7 @@ impl KernelThread {
                 stack_start.as_usize() - 128,
             ),
             trampoline_context: KernelThreadYieldContext::with_ra_and_sp(
-                kernel_thread::switch_to_kernel_thread_first_time,
+                kernel_thread_trap::switch_to_kernel_thread_first_time,
                 stack_start,
             ),
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
@@ -70,7 +70,7 @@ impl ProcessTrampolineKernelThread {
         ProcessTrampolineKernelThread {
             stack_start: kernel_stack_start,
             yield_context: KernelThreadYieldContext::with_ra_and_sp(
-                process_kernel_thread::switch_to_user_mode,
+                process_kernel_thread_trap::switch_to_user_mode,
                 kernel_stack_start,
             ),
             interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
@@ -383,7 +383,7 @@ impl<'a> KernelThreadTrapCtx<'a> {
     pub(super) fn switch_to_scheduler(self) -> ! {
         self.hart.execution_state.mark_interrupt_handler_exit();
         unsafe {
-            kernel_thread::switch_to_scheduler_thread();
+            kernel_thread_trap::switch_to_scheduler_thread();
         }
     }
 
@@ -392,7 +392,7 @@ impl<'a> KernelThreadTrapCtx<'a> {
         // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
         // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
         unsafe {
-            kernel_thread::switch_to_kernel_thread_first_time();
+            kernel_thread_trap::switch_to_kernel_thread_first_time();
         }
     }
 }
@@ -424,7 +424,7 @@ impl<'a> UserProcessKernelThreadTrapCtx<'a> {
         // TODO: clean up process memory on Completed or Failed
         // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
         unsafe {
-            process_kernel_thread::switch_to_main(poll_result);
+            process_kernel_thread_trap::switch_to_main(poll_result);
         }
     }
 
@@ -432,7 +432,7 @@ impl<'a> UserProcessKernelThreadTrapCtx<'a> {
         self.hart.execution_state.mark_interrupt_handler_exit();
         // FIXME: why can't this just be restore_kernel_registers_and_sret?
         unsafe {
-            process_kernel_thread::switch_to_user_mode();
+            process_kernel_thread_trap::switch_to_user_mode();
         }
     }
 }
@@ -454,56 +454,6 @@ mod scheduler_thread {
     use super::super::Hart;
     use super::{KernelThread, Process, ProcessPollResult};
 
-    /// Will return once process kernel thread yields
-    unsafe fn switch_to_user_process(hart: &Hart) {
-        let exec_state = &hart.execution_state; // FIXME
-        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
-        let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
-
-        fence(Ordering::SeqCst);
-        yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
-        fence(Ordering::SeqCst);
-    }
-
-    /// Will return once kernel thread yields
-    unsafe fn switch_to_kernel_thread(hart: &Hart) {
-        let exec_state = &hart.execution_state; // FIXME
-        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
-        let kernel_thread_context = exec_state.get_current_kernel_thread_yield_context_ptr();
-
-        fence(Ordering::SeqCst);
-        yield_hart_to_kernel_thread(scheduler_thread_context, kernel_thread_context);
-        fence(Ordering::SeqCst);
-    }
-
-    fn with_process<F>(hart: &Hart, process_ptr: *mut Process, f: F) -> ProcessPollResult
-    where
-        F: FnOnce() -> (),
-    {
-        let exec_state = &hart.execution_state; // FIXME
-        exec_state.put_process(process_ptr);
-        // TODO: asid management
-        vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
-
-        f();
-
-        let poll_result = exec_state.pop_process();
-        vm::activate_kernel_page_table();
-        poll_result
-    }
-
-    fn with_kernel_thread<F>(hart: &Hart, kernel_thread_ptr: *mut KernelThread, f: F)
-    where
-        F: FnOnce() -> (),
-    {
-        let hart_exec = &hart.execution_state; // FIXME
-        hart_exec.put_kernel_thread(kernel_thread_ptr);
-
-        f();
-
-        hart_exec.pop_kernel_thread();
-    }
-
     pub(super) unsafe fn run_process_for_timeslice(
         hart: &Hart,
         process_ptr: *mut Process,
@@ -517,9 +467,23 @@ mod scheduler_thread {
             }
         });
 
-        let poll_result = with_process(hart, process_ptr, || {
-            unsafe { switch_to_user_process(hart) };
-        });
+        let exec_state = &hart.execution_state; // FIXME
+        exec_state.put_process(process_ptr);
+        // TODO: asid management
+        vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
+
+        unsafe {
+            let scheduler_thread_context =
+                exec_state.get_scheduler_kernel_thread_yield_context_ptr();
+            let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
+
+            fence(Ordering::SeqCst);
+            yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
+            fence(Ordering::SeqCst);
+        }
+
+        let poll_result = exec_state.pop_process();
+        vm::activate_kernel_page_table();
 
         (pause, poll_result)
     }
@@ -538,36 +502,25 @@ mod scheduler_thread {
             }
         });
 
-        with_kernel_thread(hart, kernel_thread_ptr, || {
-            switch_to_kernel_thread(hart);
-        });
+        let hart_exec = &hart.execution_state; // FIXME
+        hart_exec.put_kernel_thread(kernel_thread_ptr);
+
+        let scheduler_thread_context = hart_exec.get_scheduler_kernel_thread_yield_context_ptr();
+        let kernel_thread_context = hart_exec.get_current_kernel_thread_yield_context_ptr();
+
+        fence(Ordering::SeqCst);
+        yield_hart_to_kernel_thread(scheduler_thread_context, kernel_thread_context);
+        fence(Ordering::SeqCst);
+
+        hart_exec.pop_kernel_thread();
 
         pause
     }
 }
 
 mod kernel_thread {
-    use core::sync::atomic::{fence, Ordering};
-
-    use crate::riscv::s_csr;
-    use crate::trap::{activate_kernel_thread_interrupt_handler, bare_interrupts_off};
-
-    use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
     use super::super::get_hart;
     use super::KernelThread;
-
-    /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
-    pub(super) unsafe fn switch_to_scheduler_thread() -> ! {
-        let exec_state = &get_hart().execution_state; // FIXME
-        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
-
-        // no need to exec_state.pop_kernel_thread() — already in kernel thread
-
-        fence(Ordering::SeqCst);
-        restore_kernel_thread(scheduler_thread_context);
-        fence(Ordering::SeqCst);
-        unreachable!();
-    }
 
     // TODO: make private
     pub(super) fn get_current_kernel_thread() -> *mut KernelThread {
@@ -578,6 +531,46 @@ mod kernel_thread {
             .current_kernel_thread_ptr()
             .expect("no current kernel thread");
         kernel_thread
+    }
+
+    pub(super) extern "C" fn thread_start() -> ! {
+        let thread_ptr = get_current_kernel_thread();
+        unsafe {
+            let entry_fn = (*thread_ptr).entry;
+            entry_fn();
+        }
+        #[allow(unreachable_code)]
+        {
+            panic!("kernel threads are not supposed to finish");
+        }
+        // TODO: allow threads to finish instead of running forever
+    }
+}
+
+mod kernel_thread_trap {
+    use core::sync::atomic::{compiler_fence, Ordering};
+
+    use crate::riscv::s_csr;
+    use crate::trap::{activate_kernel_thread_interrupt_handler, bare_interrupts_off};
+
+    use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
+    use super::super::get_hart;
+    use super::kernel_thread::get_current_kernel_thread;
+
+    /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
+    pub(super) unsafe fn switch_to_scheduler_thread() -> ! {
+        let exec_state = &get_hart().execution_state; // FIXME
+        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
+
+        // no need to exec_state.pop_kernel_thread() — already in kernel thread
+
+        compiler_fence(Ordering::SeqCst);
+        restore_kernel_thread(scheduler_thread_context);
+        #[allow(unreachable_code)]
+        {
+            compiler_fence(Ordering::SeqCst);
+            unreachable!();
+        }
     }
 
     pub(super) unsafe fn switch_to_kernel_thread_first_time() -> ! {
@@ -600,24 +593,23 @@ mod kernel_thread {
 
         restore_kernel_registers_and_sret(&(*thread_ptr).trapframe.regs);
     }
+}
 
-    pub(super) extern "C" fn thread_start() -> ! {
-        let thread_ptr = get_current_kernel_thread();
-        unsafe {
-            let entry_fn = (*thread_ptr).entry;
-            entry_fn();
-        }
-        #[allow(unreachable_code)]
-        {
-            panic!("kernel threads are not supposed to finish");
-        }
-        // TODO: allow threads to finish instead of running forever
+mod process_kernel_thread {
+    use super::super::get_hart;
+    use super::Process;
+
+    pub(super) fn get_current_process_ptr() -> *mut Process {
+        let exec_state = &get_hart().execution_state; // FIXME
+        exec_state
+            .current_process_ptr()
+            .expect("no current process")
     }
 }
 
 /// Utilities that only make sense when we're in process kernel thread
-mod process_kernel_thread {
-    use core::sync::atomic::{fence, Ordering};
+mod process_kernel_thread_trap {
+    use core::sync::atomic::{compiler_fence, Ordering};
 
     use crate::riscv::s_csr;
     use crate::trap::{
@@ -628,29 +620,10 @@ mod process_kernel_thread {
         restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
     use super::super::get_hart;
-    use super::{Process, ProcessPollResult};
+    use super::process_kernel_thread::get_current_process_ptr;
+    use super::ProcessPollResult;
 
-    pub(super) fn get_current_process_ptr() -> *mut Process {
-        let exec_state = &get_hart().execution_state; // FIXME
-        exec_state
-            .current_process_ptr()
-            .expect("no current process")
-    }
-
-    /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
-    unsafe fn switch_to_scheduler_thread(poll_result: ProcessPollResult) {
-        let exec_state = &get_hart().execution_state; // FIXME
-        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
-
-        exec_state.set_poll_result(poll_result);
-
-        fence(Ordering::SeqCst);
-        // we're not saving `process_thread_context` because this will only be called from interrupt handler, and we don't want to save that
-        // we want trampoline thread to always switch to user mode when switched to
-        restore_kernel_thread(scheduler_thread_context);
-        fence(Ordering::SeqCst);
-    }
-
+    /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
     pub(super) unsafe fn switch_to_main(poll_result: ProcessPollResult) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
@@ -669,8 +642,20 @@ mod process_kernel_thread {
             }
         });
 
-        switch_to_scheduler_thread(poll_result);
-        unreachable!();
+        let exec_state = &get_hart().execution_state; // FIXME
+        let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
+
+        exec_state.set_poll_result(poll_result);
+
+        compiler_fence(Ordering::SeqCst);
+        // we're not saving `process_thread_context` because this will only be called from interrupt handler, and we don't want to save that
+        // we want trampoline thread to always switch to user mode when switched to
+        restore_kernel_thread(scheduler_thread_context);
+        #[allow(unreachable_code)]
+        {
+            compiler_fence(Ordering::SeqCst);
+            unreachable!();
+        }
     }
 
     pub(super) unsafe fn switch_to_user_mode() -> ! {
