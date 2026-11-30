@@ -557,7 +557,7 @@ mod kernel_thread {
     use super::KernelThread;
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
-    pub(in super::super) unsafe fn switch_to_scheduler_thread() -> ! {
+    pub(super) unsafe fn switch_to_scheduler_thread() -> ! {
         let exec_state = &get_hart().execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
@@ -570,7 +570,7 @@ mod kernel_thread {
     }
 
     // TODO: make private
-    pub(in super::super) fn get_current_kernel_thread() -> *mut KernelThread {
+    pub(super) fn get_current_kernel_thread() -> *mut KernelThread {
         let exec_state = &get_hart().execution_state; // FIXME
         let kernel_thread = exec_state
             .current
@@ -580,7 +580,7 @@ mod kernel_thread {
         kernel_thread
     }
 
-    pub(in super::super) unsafe fn switch_to_kernel_thread_first_time() -> ! {
+    pub(super) unsafe fn switch_to_kernel_thread_first_time() -> ! {
         bare_interrupts_off();
 
         activate_kernel_thread_interrupt_handler();
@@ -630,7 +630,7 @@ mod process_kernel_thread {
     use super::super::get_hart;
     use super::{Process, ProcessPollResult};
 
-    pub(in super::super) fn get_current_process_ptr() -> *mut Process {
+    pub(super) fn get_current_process_ptr() -> *mut Process {
         let exec_state = &get_hart().execution_state; // FIXME
         exec_state
             .current_process_ptr()
@@ -651,7 +651,7 @@ mod process_kernel_thread {
         fence(Ordering::SeqCst);
     }
 
-    pub(in super::super) unsafe fn switch_to_main(poll_result: ProcessPollResult) -> ! {
+    pub(super) unsafe fn switch_to_main(poll_result: ProcessPollResult) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
         }
@@ -673,7 +673,7 @@ mod process_kernel_thread {
         unreachable!();
     }
 
-    pub(in super::super) unsafe fn switch_to_user_mode() -> ! {
+    pub(super) unsafe fn switch_to_user_mode() -> ! {
         // interrupt handling will resume once we're in user mode
         bare_interrupts_off();
         // while in user mode, use a different interrupt handler
