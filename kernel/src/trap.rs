@@ -101,29 +101,6 @@ pub fn bare_interrupts_off() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
 }
 
-#[must_use]
-pub struct BasicInterruptPause {
-    _phantom: core::marker::PhantomData<*const ()>,
-}
-impl BasicInterruptPause {
-    pub fn pause() -> Self {
-        bare_interrupts_off();
-        BasicInterruptPause {
-            _phantom: core::marker::PhantomData,
-        }
-    }
-
-    pub fn resume(self) {
-        mem::forget(self);
-        bare_interrupts_on();
-    }
-}
-impl Drop for BasicInterruptPause {
-    fn drop(&mut self) {
-        panic!("basic interrupt pause must be manually resumed")
-    }
-}
-
 /// Run the passed closure by pausing interrupts before execution and unpausing after.
 /// Calls to `without_interrupts` are ok to nest. See comment for `pause_interrupts`
 pub fn without_interrupts<F, R>(f: F) -> R

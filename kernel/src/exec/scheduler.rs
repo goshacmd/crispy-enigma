@@ -77,19 +77,12 @@ impl RoundRobinScheduler {
     pub(super) fn scheduler(&self, mut scheduler_ctx: exec::SchedulerCtx) -> ! {
         let hartid = get_hartid();
 
-        let mut interrupt_pause: Option<trap::BasicInterruptPause> = None;
-
         loop {
-            if let Some(pause) = interrupt_pause.take() {
-                pause.resume();
-            }
-
             // every other timeslice, run the worker
             // TODO: better scheduling of worker threads
             if hartid == 0 {
                 let mut worker_thread = self.worker_thread.lock();
-                let pause = scheduler_ctx.run_worker(&mut worker_thread);
-                interrupt_pause.replace(pause);
+                scheduler_ctx.run_worker(&mut worker_thread);
             }
 
             // FIXME: RUST WEIRD: if i log `trap::interrupts_enabled()` here, it will be false
@@ -112,9 +105,7 @@ impl RoundRobinScheduler {
                     process.status = ProcessStatus::Running;
                     // process is borrowed mutably, but this is okay because
                     // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                    let (pause, poll_value) = scheduler_ctx.run_process(process);
-                    let old_pause = interrupt_pause.replace(pause);
-                    mem::forget(old_pause);
+                    let poll_value = scheduler_ctx.run_process(process);
 
                     // println!("[hart {}] ran pid={}", hartid, process.pid);
 
