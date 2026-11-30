@@ -2,7 +2,7 @@
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::arch::get_hartid;
 use crate::trap;
@@ -105,33 +105,34 @@ impl AtomicOptionalHartId {
         self.inner.load(Ordering::Relaxed) == hartid
     }
 
-    fn store(&self, hartid: u8) {
-        self.inner.store(hartid, Ordering::Relaxed);
+    fn compare_exchange_none_to(&self, hartid: u8) -> Result<(), ()> {
+        self.inner
+            .compare_exchange(Self::NO_HART, hartid, Ordering::Acquire, Ordering::Relaxed)
+            .map(|_| ())
+            .map_err(|_| ())
     }
 
     fn clear(&self) {
-        self.inner.store(Self::NO_HART, Ordering::Relaxed);
+        self.inner.store(Self::NO_HART, Ordering::Release);
     }
 }
 
 // TODO: make private
 struct RawSpinlock {
     name: &'static str,
-    locked: AtomicBool,
-    holding_hartid: AtomicOptionalHartId,
+    locked_by_hart: AtomicOptionalHartId,
 }
 
 impl RawSpinlock {
     const fn new(name: &'static str) -> Self {
         RawSpinlock {
             name,
-            locked: AtomicBool::new(false),
-            holding_hartid: AtomicOptionalHartId::new(),
+            locked_by_hart: AtomicOptionalHartId::new(),
         }
     }
 
     fn is_holding(&self) -> bool {
-        self.locked.load(Ordering::Relaxed) && self.holding_hartid.is_hart(get_hartid())
+        self.locked_by_hart.is_hart(get_hartid())
     }
 
     pub fn try_acquire(&self) -> bool {
@@ -143,12 +144,8 @@ impl RawSpinlock {
             );
         }
 
-        if self
-            .locked
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Acquire)
-            == Ok(false)
-        {
-            self.holding_hartid.store(get_hartid());
+        let hartid = get_hartid();
+        if self.locked_by_hart.compare_exchange_none_to(hartid) == Ok(()) {
             true
         } else {
             false
@@ -164,13 +161,8 @@ impl RawSpinlock {
             );
         }
 
-        while self
-            .locked
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Acquire)
-            != Ok(false)
-        {}
-
-        self.holding_hartid.store(get_hartid());
+        let hartid = get_hartid();
+        while self.locked_by_hart.compare_exchange_none_to(hartid) == Err(()) {}
     }
 
     pub fn release(&self) {
@@ -178,8 +170,7 @@ impl RawSpinlock {
             panic!("release: not holding");
         }
 
-        self.holding_hartid.clear();
-        self.locked.store(false, Ordering::Release);
+        self.locked_by_hart.clear();
     }
 
     // TODO: smth like lock.with_lock(|| { ... }), see how MutexGuard works for scope-based (Drop, etc) idea
