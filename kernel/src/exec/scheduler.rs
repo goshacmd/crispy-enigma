@@ -7,7 +7,6 @@ use crate::memory::vm;
 use crate::spinlock::Spinlock;
 use crate::{exec, trap};
 
-use super::get_hart;
 use super::hart_exec_state::KernelThread;
 use super::process::{
     Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
