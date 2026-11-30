@@ -1,5 +1,6 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
+use core::mem;
 use core::ops::DerefMut;
 
 use crate::arch::get_hartid;
@@ -76,16 +77,20 @@ impl RoundRobinScheduler {
     pub(super) fn scheduler(&self, mut scheduler_ctx: exec::SchedulerCtx) -> ! {
         let hartid = get_hartid();
 
+        let mut interrupt_pause: Option<trap::BasicInterruptPause> = None;
+
         loop {
+            if let Some(pause) = interrupt_pause.take() {
+                pause.resume();
+            }
+
             // every other timeslice, run the worker
             // TODO: better scheduling of worker threads
             if hartid == 0 {
-                trap::interrupts_on();
                 let mut worker_thread = self.worker_thread.lock();
-                scheduler_ctx.run_worker(&mut worker_thread);
+                let pause = scheduler_ctx.run_worker(&mut worker_thread);
+                interrupt_pause.replace(pause);
             }
-
-            trap::interrupts_on();
 
             // FIXME: RUST WEIRD: if i log `trap::interrupts_enabled()` here, it will be false
             // but if I use inline assembly to read `sstatus` directly, then it will be correct
@@ -107,7 +112,9 @@ impl RoundRobinScheduler {
                     process.status = ProcessStatus::Running;
                     // process is borrowed mutably, but this is okay because
                     // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                    let poll_value = scheduler_ctx.run_process(process);
+                    let (pause, poll_value) = scheduler_ctx.run_process(process);
+                    let old_pause = interrupt_pause.replace(pause);
+                    mem::forget(old_pause);
 
                     // println!("[hart {}] ran pid={}", hartid, process.pid);
 

@@ -4,7 +4,8 @@ use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
 use crate::trap::{
-    activate_kernel_interrupt_handler, stop_hart_if_panicked, ThreadInterruptsStatus,
+    activate_kernel_interrupt_handler, stop_hart_if_panicked, BasicInterruptPause,
+    ThreadInterruptsStatus,
 };
 
 use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
@@ -323,13 +324,16 @@ impl SchedulerCtx {
         SchedulerCtx { hart }
     }
 
-    pub(super) fn run_worker(&mut self, kernel_thread: &mut KernelThread) {
+    pub(super) fn run_worker(&mut self, kernel_thread: &mut KernelThread) -> BasicInterruptPause {
         unsafe {
             scheduler_thread::run_worker_thread_for_timeslice(self.hart, kernel_thread as *mut _)
         }
     }
 
-    pub(super) fn run_process(&mut self, process: &mut Process) -> ProcessPollResult {
+    pub(super) fn run_process(
+        &mut self,
+        process: &mut Process,
+    ) -> (BasicInterruptPause, ProcessPollResult) {
         unsafe { scheduler_thread::run_process_for_timeslice(self.hart, process as *mut _) }
     }
 }
@@ -444,7 +448,7 @@ mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
-    use crate::trap::interrupts_off;
+    use crate::trap::BasicInterruptPause;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::super::{get_hart, Hart};
@@ -503,8 +507,8 @@ mod scheduler_thread {
     pub(super) unsafe fn run_process_for_timeslice(
         hart: &Hart,
         process_ptr: *mut Process,
-    ) -> ProcessPollResult {
-        interrupts_off();
+    ) -> (BasicInterruptPause, ProcessPollResult) {
+        let pause = BasicInterruptPause::pause();
 
         get_hart().get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
@@ -513,16 +517,18 @@ mod scheduler_thread {
             }
         });
 
-        with_process(hart, process_ptr, || {
+        let poll_result = with_process(hart, process_ptr, || {
             unsafe { switch_to_user_process(hart) };
-        })
+        });
+
+        (pause, poll_result)
     }
 
     pub(super) unsafe fn run_worker_thread_for_timeslice(
         hart: &Hart,
         kernel_thread_ptr: *mut KernelThread,
-    ) {
-        interrupts_off();
+    ) -> BasicInterruptPause {
+        let pause = BasicInterruptPause::pause();
 
         // TODO: is this needed in case of worker threads?
         get_hart().get_current_thread_interrupts_status().with(|int_status| {
@@ -534,7 +540,9 @@ mod scheduler_thread {
 
         with_kernel_thread(hart, kernel_thread_ptr, || {
             switch_to_kernel_thread(hart);
-        })
+        });
+
+        pause
     }
 }
 

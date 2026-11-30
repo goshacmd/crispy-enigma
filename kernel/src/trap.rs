@@ -1,6 +1,7 @@
 //! Supervisor mode trap handling
 
 use core::arch::{asm, global_asm};
+use core::mem;
 
 use crate::arch::get_hartid;
 use crate::device::plic;
@@ -98,6 +99,29 @@ pub fn interrupts_on() {
 /// Disables device interrupts
 pub fn interrupts_off() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
+}
+
+#[must_use]
+pub struct BasicInterruptPause {
+    _phantom: core::marker::PhantomData<*const ()>,
+}
+impl BasicInterruptPause {
+    pub fn pause() -> Self {
+        interrupts_off();
+        BasicInterruptPause {
+            _phantom: core::marker::PhantomData,
+        }
+    }
+
+    pub fn resume(self) {
+        mem::forget(self);
+        interrupts_on();
+    }
+}
+impl Drop for BasicInterruptPause {
+    fn drop(&mut self) {
+        panic!("basic interrupt pause must be manually resumed")
+    }
 }
 
 /// Run the passed closure by pausing interrupts before execution and unpausing after.
