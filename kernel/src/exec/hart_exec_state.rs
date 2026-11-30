@@ -451,7 +451,7 @@ mod scheduler_thread {
     use crate::trap::BasicInterruptPause;
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
-    use super::super::{get_hart, Hart};
+    use super::super::Hart;
     use super::{KernelThread, Process, ProcessPollResult};
 
     /// Will return once process kernel thread yields
@@ -510,7 +510,7 @@ mod scheduler_thread {
     ) -> (BasicInterruptPause, ProcessPollResult) {
         let pause = BasicInterruptPause::pause();
 
-        get_hart().get_current_thread_interrupts_status().with(|int_status| {
+        hart.get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
             if num_pauses > 1 {
                 panic!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", num_pauses);
@@ -531,7 +531,7 @@ mod scheduler_thread {
         let pause = BasicInterruptPause::pause();
 
         // TODO: is this needed in case of worker threads?
-        get_hart().get_current_thread_interrupts_status().with(|int_status| {
+        hart.get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
             if num_pauses > 1 {
                 panic!("scheduler thread cannot hold more than one lock (for thread struct itself) across context switches, found: {} locks", num_pauses);
