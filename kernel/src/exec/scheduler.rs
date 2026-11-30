@@ -1,12 +1,11 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
-use core::mem;
 use core::ops::DerefMut;
 
 use crate::arch::get_hartid;
+use crate::exec;
 use crate::memory::vm;
 use crate::spinlock::Spinlock;
-use crate::{exec, trap};
 
 use super::hart_exec_state::KernelThread;
 use super::process::{
