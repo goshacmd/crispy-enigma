@@ -1,6 +1,6 @@
 //! Simple spinlock implementation, one for each hart
 
-use core::cell::{Cell, UnsafeCell};
+use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -20,13 +20,21 @@ impl<T> Spinlock<T> {
     }
 
     pub fn lock(&self) -> SpinlockGuard<'_, T> {
+        let pause_guard = trap::pause_interrupts();
         self.raw_lock.acquire();
-        SpinlockGuard { lock: self }
+        SpinlockGuard {
+            lock: self,
+            _pause_guard: pause_guard,
+        }
     }
 
     pub fn try_lock(&self) -> Option<SpinlockGuard<'_, T>> {
+        let pause_guard = trap::pause_interrupts();
         if self.raw_lock.try_acquire() {
-            Some(SpinlockGuard { lock: self })
+            Some(SpinlockGuard {
+                lock: self,
+                _pause_guard: pause_guard,
+            })
         } else {
             None
         }
@@ -45,11 +53,12 @@ unsafe impl<T> Sync for Spinlock<T> {}
 
 pub struct SpinlockGuard<'a, T> {
     lock: &'a Spinlock<T>,
+    _pause_guard: trap::InterruptPauseGuard, // disable interrupts while the spinlock is held
 }
 
 impl<'a, T> Drop for SpinlockGuard<'a, T> {
     fn drop(&mut self) {
-        self.lock._release()
+        self.lock._release();
     }
 }
 
@@ -110,7 +119,6 @@ struct RawSpinlock {
     name: &'static str,
     locked: AtomicBool,
     holding_hartid: AtomicOptionalHartId,
-    pause_guard: Cell<Option<trap::InterruptPauseGuard>>,
 }
 
 impl RawSpinlock {
@@ -119,7 +127,6 @@ impl RawSpinlock {
             name,
             locked: AtomicBool::new(false),
             holding_hartid: AtomicOptionalHartId::new(),
-            pause_guard: Cell::new(None),
         }
     }
 
@@ -128,8 +135,6 @@ impl RawSpinlock {
     }
 
     pub fn try_acquire(&self) -> bool {
-        let pause_guard = trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
-
         if self.is_holding() {
             panic!(
                 "acquire: already holding '{}', (hart {})",
@@ -144,17 +149,13 @@ impl RawSpinlock {
             == Ok(false)
         {
             self.holding_hartid.store(get_hartid());
-            self.pause_guard.set(Some(pause_guard));
             true
         } else {
-            drop(pause_guard);
             false
         }
     }
 
     pub fn acquire(&self) {
-        let pause_guard = trap::pause_interrupts(); // to avoid deadlock, matched by `unpause_interrupts` in `release`
-
         if self.is_holding() {
             panic!(
                 "acquire: already holding '{}', (hart {})",
@@ -170,7 +171,6 @@ impl RawSpinlock {
         {}
 
         self.holding_hartid.store(get_hartid());
-        self.pause_guard.set(Some(pause_guard));
     }
 
     pub fn release(&self) {
@@ -179,10 +179,7 @@ impl RawSpinlock {
         }
 
         self.holding_hartid.clear();
-        let pause_guard = self.pause_guard.take();
-
         self.locked.store(false, Ordering::Release);
-        drop(pause_guard); // restore interrupts
     }
 
     // TODO: smth like lock.with_lock(|| { ... }), see how MutexGuard works for scope-based (Drop, etc) idea
