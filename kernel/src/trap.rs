@@ -119,7 +119,7 @@ pub fn stop_hart_if_panicked() {
     }
 }
 
-pub enum InterruptResult {
+enum InterruptResult {
     Handled,
     Tick,
 }
@@ -146,35 +146,80 @@ fn handle_interrupt(int: s_csr::Interrupt) -> InterruptResult {
 
 // TODO: implement kernel trap handler similar to others - i.e. using a separate interrupt stack (what about nesting?)
 
+pub struct RawTrapInfo {
+    pub regs: *mut CPURegisters,
+    pub sepc: u64,
+    pub sstatus: s_csr::Sstatus,
+    pub scause: s_csr::Scause,
+    pub stval: u64,
+}
+
+fn make_raw_trap_info(regs: *mut CPURegisters) -> RawTrapInfo {
+    let sepc = s_csr::sepc();
+    let sstatus = s_csr::sstatus();
+    let scause = s_csr::scause();
+    let stval = s_csr::stval();
+
+    RawTrapInfo {
+        regs,
+        sepc,
+        sstatus,
+        scause,
+        stval,
+    }
+}
+
+pub enum TrapCause {
+    HandledTickInterrupt,
+    HandledDeviceInterrupt,
+    Exception(s_csr::Exception),
+}
+
+pub struct TrapInfo {
+    pub regs: *mut CPURegisters,
+    pub sepc: u64,
+    pub sstatus: s_csr::Sstatus,
+    pub stval: u64,
+    pub cause: TrapCause,
+}
+
+pub fn uniformly_handle_device_and_clock_interrupts(raw_trap_info: RawTrapInfo) -> TrapInfo {
+    let cause = match raw_trap_info.scause.trap() {
+        s_csr::STrap::Interrupt(int) => match handle_interrupt(int) {
+            InterruptResult::Handled => TrapCause::HandledDeviceInterrupt,
+            InterruptResult::Tick => TrapCause::HandledTickInterrupt,
+        },
+        s_csr::STrap::Exception(exc) => TrapCause::Exception(exc),
+    };
+    TrapInfo {
+        regs: raw_trap_info.regs,
+        sepc: raw_trap_info.sepc,
+        sstatus: raw_trap_info.sstatus,
+        stval: raw_trap_info.stval,
+        cause,
+    }
+}
+
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
 #[no_mangle]
-unsafe extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
-    let sepc = s_csr::sepc();
-    let sstatus = s_csr::sstatus();
-    let scause = s_csr::scause();
-    let stval = s_csr::stval();
+unsafe extern "C" fn host_scheduler_trap_handler(regs: *mut CPURegisters) -> ! {
+    let raw_trap_info = make_raw_trap_info(regs);
 
-    get_hart().handle_kernel_trap(regs, sepc, sstatus, scause, stval, handle_interrupt);
+    get_hart().handle_kernel_trap(raw_trap_info);
 }
 
 #[no_mangle]
-unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
-    let sepc = s_csr::sepc();
-    let sstatus = s_csr::sstatus();
-    let scause = s_csr::scause();
-    let stval = s_csr::stval();
+unsafe extern "C" fn guest_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
+    let raw_trap_info = make_raw_trap_info(regs);
 
-    get_hart().handle_exe_kernel_thread_trap(regs, sepc, sstatus, scause, stval, handle_interrupt);
+    get_hart().handle_exe_kernel_thread_trap(raw_trap_info);
 }
 
 #[no_mangle]
-unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
-    let sepc = s_csr::sepc();
-    let sstatus = s_csr::sstatus();
-    let scause = s_csr::scause();
-    let stval = s_csr::stval();
+unsafe extern "C" fn guest_user_trap_handler(regs: *mut CPURegisters) -> ! {
+    let raw_trap_info = make_raw_trap_info(regs);
 
-    get_hart().handle_exe_user_trap(regs, sepc, sstatus, scause, stval, handle_interrupt);
+    get_hart().handle_exe_user_trap(raw_trap_info);
 }
 
 // TODO: use hart interrupt stacks in trap handlers
@@ -190,7 +235,7 @@ _supervisor_kernel_interrupt_handler:",
     switch_to_trap_stack_and_push_registers_onto_stack!(),
     restore_kernel_gp!(),
     "
-    call kernel_trap_handler
+    call host_scheduler_trap_handler
     # should never return, but in case it does, loop forever
 _xk:
     j _xk
@@ -205,7 +250,7 @@ _supervisor_kernel_thread_interrupt_handler:",
     switch_to_trap_stack_and_push_registers_onto_stack!(),
     restore_kernel_gp!(),
     "
-    call exe_kernel_thread_trap_handler
+    call guest_kernel_thread_trap_handler
     # should never return, but in case it does, loop forever
 _xkt:
     j _xkt
@@ -221,7 +266,7 @@ _supervisor_user_interrupt_handler:
 ",
     switch_to_trap_stack_and_push_registers_onto_stack!(),
     restore_kernel_gp!(),
-    "call exe_user_trap_handler
+    "call guest_user_trap_handler
     # should never return, but in case it does, loop forever
 _xut:
     j _xut
