@@ -5,6 +5,7 @@ use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 use crate::arch::get_hartid;
 use crate::memory::VirtualAddress;
 use crate::riscv::s_csr::{self, Exception as CPUException, STrap};
+use crate::share::hart_local;
 use crate::trap::{
     activate_kernel_interrupt_handler, bare_interrupts_off, bare_interrupts_on, interrupts_enabled,
     stop_hart_if_panicked, InterruptResult,
@@ -15,6 +16,14 @@ use super::process::{ProcessPollResult, ProcessRunnable};
 use super::syscall::{handle_syscall, SyscallOutcome};
 
 // TODO: let threads finish + return values
+
+hart_local! {
+    static ref HART: Hart = Hart::new();
+}
+
+pub fn get_hart() -> &'static Hart {
+    HART.get()
+}
 
 pub struct Hart {
     execution_state: HartExecutionState,
