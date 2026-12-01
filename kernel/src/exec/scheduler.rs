@@ -1,15 +1,15 @@
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
-use core::ops::DerefMut;
 
 use crate::arch::get_hartid;
 use crate::exec;
 use crate::memory::vm;
 use crate::spinlock::Spinlock;
 
-use super::hart_exec_state::KernelThread;
+use super::hart_exec_state::KernelThreadRunnable;
 use super::process::{
-    Process, ProcessId, ProcessPollResult, ProcessStatus, ProcessTerminationCause,
+    Process, ProcessId, ProcessPollResult, ProcessState, ProcessTerminationCause,
 };
 use super::worker::worker_thread;
 
@@ -20,6 +20,41 @@ use super::worker::worker_thread;
 #[derive(Copy, Clone, Debug)]
 pub(super) enum ProcessCreationError {
     OutOfSlots,
+}
+
+struct KernelThread {
+    state: KernelThreadState,
+}
+
+impl KernelThread {
+    fn claim_runnable(&mut self) -> Box<KernelThreadRunnable> {
+        assert!(
+            matches!(self.state, KernelThreadState::Runnable { inner: _ }),
+            "kernel worker thread already running, cannot claim"
+        );
+        match core::mem::replace(
+            &mut self.state,
+            KernelThreadState::Running {
+                on_hart: get_hartid(),
+            },
+        ) {
+            KernelThreadState::Runnable { inner } => inner,
+            _ => unreachable!(),
+        }
+    }
+
+    fn reclaim(&mut self, runnable: Box<KernelThreadRunnable>) {
+        assert!(
+            matches!(self.state, KernelThreadState::Running { on_hart: _ }),
+            "kernel worker thread not running on this hart, cannot reclaim"
+        );
+        self.state = KernelThreadState::Runnable { inner: runnable };
+    }
+}
+
+enum KernelThreadState {
+    Runnable { inner: Box<KernelThreadRunnable> },
+    Running { on_hart: u8 },
 }
 
 // TODO: unify worker thread + user process representation for scheduling under smth like "task" concept
@@ -40,9 +75,16 @@ pub(super) struct RoundRobinScheduler {
 }
 impl RoundRobinScheduler {
     pub(super) fn new() -> RoundRobinScheduler {
+        let worker_thread_runnable =
+            KernelThreadRunnable::new(worker_thread, vm::worker_thread_stack_start());
+
         RoundRobinScheduler {
             worker_thread: Spinlock::new(
-                KernelThread::new(worker_thread, vm::worker_thread_stack_start()),
+                KernelThread {
+                    state: KernelThreadState::Runnable {
+                        inner: Box::new(worker_thread_runnable),
+                    },
+                },
                 "worker thread lock",
             ),
             process_map: Spinlock::new(BTreeMap::new(), "process map"),
@@ -81,7 +123,11 @@ impl RoundRobinScheduler {
             // TODO: better scheduling of worker threads
             if hartid == 0 {
                 let mut worker_thread = self.worker_thread.lock();
-                scheduler_ctx.run_worker(&mut worker_thread);
+                let mut runnable = worker_thread.claim_runnable();
+                drop(worker_thread);
+                scheduler_ctx.run_worker(&mut runnable);
+                let mut worker_thread = self.worker_thread.lock();
+                worker_thread.reclaim(runnable);
             }
 
             // FIXME: RUST WEIRD: if i log `trap::interrupts_enabled()` here, it will be false
@@ -91,38 +137,34 @@ impl RoundRobinScheduler {
             if let Some((pid, boxed_process)) = self.pop() {
                 {
                     // this should unlock immediately since process is popped off the queue, so no other scheduler should have it
-                    let mut process_guard = boxed_process.lock();
-                    let process = process_guard.deref_mut(); // `*process_guard` tries to copy the process itself for some reason, not a give reference
-
-                    if process.status != ProcessStatus::Runnable {
-                        // FIXME: this causes the process to not be put back and therefore dropped
+                    let mut process = boxed_process.lock();
+                    if matches!(process.state, ProcessState::Dead(_)) {
                         continue;
                     }
+                    let _pid = process.pid;
+                    // println!("[hart {}] running pid={}", hartid, pid);
+                    let mut runnable = process.claim_runnable();
+                    drop(process);
 
-                    // println!("[hart {}] running pid={}", hartid, process.pid);
+                    let poll_value = scheduler_ctx.run_process(&mut runnable);
 
-                    process.status = ProcessStatus::Running;
-                    // process is borrowed mutably, but this is okay because
-                    // `run_process_for_slice` will store it temporarily, and unset it before returning here
-                    let poll_value = scheduler_ctx.run_process(process);
+                    // println!("[hart {}] ran pid={}", hartid, pid);
 
-                    // println!("[hart {}] ran pid={}", hartid, process.pid);
+                    let mut process = boxed_process.lock();
 
                     match poll_value {
                         ProcessPollResult::Pending => {
-                            process.status = ProcessStatus::Runnable;
+                            process.reclaim(runnable);
                         }
                         ProcessPollResult::Completed(exit_code) => {
-                            process.status =
-                                ProcessStatus::Dead(ProcessTerminationCause::Exit(exit_code));
+                            process.mark_dead(ProcessTerminationCause::Exit(exit_code));
                             println!(
                                 "[hart {}] process pid={} exited with code {}",
                                 hartid, process.pid, exit_code
                             );
                         }
                         ProcessPollResult::Failed(exc) => {
-                            process.status =
-                                ProcessStatus::Dead(ProcessTerminationCause::Fault(exc));
+                            process.mark_dead(ProcessTerminationCause::Fault(exc));
                             println!(
                                 "[hart {}] process pid={} terminated for {:?}",
                                 hartid, process.pid, exc

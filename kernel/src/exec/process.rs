@@ -1,6 +1,7 @@
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use crate::arch::get_hartid;
 use crate::memory::{vm, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
 
@@ -27,10 +28,9 @@ impl core::fmt::Display for ProcessId {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
-pub(super) enum ProcessStatus {
-    Runnable,
-    Running,
+pub(super) enum ProcessState {
+    Runnable { inner: Box<ProcessRunnable> },
+    Running { on_hart: u8 },
     Dead(ProcessTerminationCause),
 }
 
@@ -49,12 +49,58 @@ fn get_next_pid() -> ProcessId {
 
 pub struct Process {
     pub pid: ProcessId,
-    pub(super) status: ProcessStatus,
+    pub(super) state: ProcessState,
+}
+
+impl Process {
+    pub fn claim_runnable(&mut self) -> Box<ProcessRunnable> {
+        assert!(
+            matches!(self.state, ProcessState::Runnable { inner: _ }),
+            "process already running, cannot claim"
+        );
+        match core::mem::replace(
+            &mut self.state,
+            ProcessState::Running {
+                on_hart: get_hartid(),
+            },
+        ) {
+            ProcessState::Runnable { inner } => inner,
+            _ => unreachable!(),
+        }
+    }
+
+    pub fn reclaim(&mut self, runnable: Box<ProcessRunnable>) {
+        assert!(
+            matches!(self.state, ProcessState::Running { on_hart: _ }),
+            "process not running, cannot reclaim"
+        );
+        self.state = ProcessState::Runnable { inner: runnable }
+    }
+
+    pub fn mark_dead(&mut self, cause: ProcessTerminationCause) {
+        assert!(
+            matches!(self.state, ProcessState::Running { on_hart: _ }),
+            "process not running, cannot mark dead"
+        );
+        self.state = ProcessState::Dead(cause);
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // TODO
+        panic!("should not be happening yet");
+        println!("dropped process pid={}", self.pid);
+    }
+}
+
+pub struct ProcessRunnable {
+    pub pid: ProcessId, // duplicates the one in Process
     memory: vm::ProcessVirtualMemory,
     trapframe: Box<Trapframe>,
     kernel_trampoline_thread: ProcessTrampolineKernelThread,
 }
-impl Process {
+impl ProcessRunnable {
     #[inline]
     pub fn trapframe_ptr(&self) -> *mut Trapframe {
         self.trapframe.as_ref() as *const _ as *mut _
@@ -76,14 +122,6 @@ impl Process {
     }
 }
 
-impl Drop for Process {
-    fn drop(&mut self) {
-        // TODO
-        panic!("should not be happening yet");
-        println!("dropped process pid={}", self.pid);
-    }
-}
-
 // TODO: clean up memory if any stage of process creation fails
 pub(super) fn create_process(program_code_buf: vm::PhysicalBuf<'_>) -> Process {
     let program = vm::Program::new(program_code_buf);
@@ -98,11 +136,19 @@ pub(super) fn create_process(program_code_buf: vm::PhysicalBuf<'_>) -> Process {
     let kernel_trampoline_thread =
         ProcessTrampolineKernelThread::new(memory.kernel_stack_start_virt_addr());
 
-    Process {
-        pid: get_next_pid(),
-        status: ProcessStatus::Runnable,
+    let pid = get_next_pid();
+
+    let runnable = ProcessRunnable {
+        pid,
         memory,
         trapframe,
         kernel_trampoline_thread,
+    };
+
+    Process {
+        pid,
+        state: ProcessState::Runnable {
+            inner: Box::new(runnable),
+        },
     }
 }

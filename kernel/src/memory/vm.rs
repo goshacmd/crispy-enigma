@@ -10,7 +10,7 @@ use core::marker::PhantomData;
 use core::{ptr, slice};
 
 use crate::arch::PAGE_SIZE;
-use crate::exec::{Process, ProcessId};
+use crate::exec::{ProcessId, ProcessRunnable};
 use crate::kernel::get_fdt_addr_and_sizd;
 use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
@@ -63,7 +63,7 @@ pub fn activate_kernel_page_table() {
 }
 
 #[inline]
-pub fn activate_process_page_table(proc: &Process) {
+pub fn activate_process_page_table(proc: &ProcessRunnable) {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
         pid_to_vm_asid(proc.pid).0 as u64,

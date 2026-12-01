@@ -1,4 +1,4 @@
-use super::process::Process;
+use super::process::ProcessRunnable;
 
 pub enum SyscallOutcome {
     Proceed,
@@ -10,7 +10,7 @@ enum HandlerOutcome {
     Exit(usize /* exit code */),
 }
 
-type SyscallHandler = unsafe fn(process: *mut Process) -> HandlerOutcome;
+type SyscallHandler = unsafe fn(process: *mut ProcessRunnable) -> HandlerOutcome;
 
 fn find_handler(a7: usize) -> Option<SyscallHandler> {
     match a7 {
@@ -23,7 +23,7 @@ fn find_handler(a7: usize) -> Option<SyscallHandler> {
 }
 
 // TODO: more complete set of well designed syscalls
-pub unsafe fn handle_syscall(process: *mut Process) -> SyscallOutcome {
+pub unsafe fn handle_syscall(process: *mut ProcessRunnable) -> SyscallOutcome {
     // a7 is going to be syscall ID, a0-a6 are syscall arguments
 
     let trapframe = (*process).trapframe_ptr();
@@ -50,7 +50,7 @@ pub unsafe fn handle_syscall(process: *mut Process) -> SyscallOutcome {
 
 // arg 0 - number to print
 // arg 1-6 - unused
-unsafe fn handle_sys_print(process: *mut Process) -> HandlerOutcome {
+unsafe fn handle_sys_print(process: *mut ProcessRunnable) -> HandlerOutcome {
     let trapframe = (*process).trapframe_ptr();
     let a0 = (*trapframe).regs.a0;
     println!("print call (pid {}): {}", (*process).pid, a0);
@@ -58,7 +58,7 @@ unsafe fn handle_sys_print(process: *mut Process) -> HandlerOutcome {
 }
 
 // arg 0 - exit code
-unsafe fn handler_sys_exit(process: *mut Process) -> HandlerOutcome {
+unsafe fn handler_sys_exit(process: *mut ProcessRunnable) -> HandlerOutcome {
     let trapframe = (*process).trapframe_ptr();
     let exit_code = (*trapframe).regs.a0;
     HandlerOutcome::Exit(exit_code)

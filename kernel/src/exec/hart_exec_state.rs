@@ -8,7 +8,7 @@ use crate::trap::{
 };
 
 use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
-use super::process::{Process, ProcessPollResult};
+use super::process::{ProcessPollResult, ProcessRunnable};
 use super::Hart;
 
 // TODO: let threads finish + return values
@@ -28,16 +28,16 @@ impl SchedulerThread {
     }
 }
 
-pub struct KernelThread {
+pub struct KernelThreadRunnable {
     // kernel threads are supposed to run forever, and never quit
     entry: fn() -> !,
     trapframe: Trapframe,
     trampoline_context: KernelThreadYieldContext,
     interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
-impl KernelThread {
+impl KernelThreadRunnable {
     pub fn new(entry: fn() -> !, stack_start: VirtualAddress) -> Self {
-        KernelThread {
+        KernelThreadRunnable {
             entry,
             trapframe: Trapframe::with_pc_and_sp(
                 (kernel_thread::thread_start as *const ()).expose_provenance(),
@@ -57,7 +57,7 @@ impl KernelThread {
         &self.trapframe as *const _ as *mut _
     }
 }
-unsafe impl Sync for KernelThread {}
+unsafe impl Sync for KernelThreadRunnable {}
 
 pub struct ProcessTrampolineKernelThread {
     stack_start: VirtualAddress,
@@ -163,7 +163,7 @@ impl HartExecutionState {
         }
     }
 
-    fn put_process(&self, process_ptr: *mut Process) {
+    fn put_process(&self, process_ptr: *mut ProcessRunnable) {
         self.current
             .set(CurrentExecutionState::Process(ExecutingProcess::Running(
                 process_ptr,
@@ -177,7 +177,7 @@ impl HartExecutionState {
             )));
     }
 
-    fn current_process_ptr(&self) -> Option<*mut Process> {
+    fn current_process_ptr(&self) -> Option<*mut ProcessRunnable> {
         self.current.get().current_process_ptr()
     }
 
@@ -185,7 +185,7 @@ impl HartExecutionState {
         self.current.get().current_process_ptr().is_some()
     }
 
-    fn put_kernel_thread(&self, kernel_thread_ptr: *mut KernelThread) {
+    fn put_kernel_thread(&self, kernel_thread_ptr: *mut KernelThreadRunnable) {
         self.current
             .set(CurrentExecutionState::Kernel(ExecutingThread::Running(
                 kernel_thread_ptr,
@@ -204,7 +204,7 @@ impl HartExecutionState {
         );
     }
 
-    fn current_kernel_thread_ptr(&self) -> Option<*mut KernelThread> {
+    fn current_kernel_thread_ptr(&self) -> Option<*mut KernelThreadRunnable> {
         self.current.get().current_kernel_thread_ptr()
     }
 
@@ -272,7 +272,7 @@ unsafe impl Sync for HartExecutionState {}
 enum ExecutingProcess {
     /// a process is currently running on the hart
     // TODO: replace pointer to process with ref, maybe?
-    Running(*mut Process),
+    Running(*mut ProcessRunnable),
     /// a process is done running for the timeslice, and ProcessPollResult represents information about latest execution status of the process
     /// (such as whether it needs to be scheduled again, wait on something, has exited, etc)
     PollDone(ProcessPollResult),
@@ -280,7 +280,7 @@ enum ExecutingProcess {
 
 #[derive(Clone, Copy, Debug)]
 enum ExecutingThread {
-    Running(*mut KernelThread),
+    Running(*mut KernelThreadRunnable),
 }
 
 // TODO: unify kernel thread & user process representation here under smth like "task" concept
@@ -294,7 +294,7 @@ enum CurrentExecutionState {
     Process(ExecutingProcess),
 }
 impl CurrentExecutionState {
-    fn current_process_ptr(&self) -> Option<*mut Process> {
+    fn current_process_ptr(&self) -> Option<*mut ProcessRunnable> {
         match self {
             CurrentExecutionState::Process(ExecutingProcess::Running(process_ptr)) => {
                 Some(*process_ptr)
@@ -303,7 +303,7 @@ impl CurrentExecutionState {
         }
     }
 
-    fn current_kernel_thread_ptr(&self) -> Option<*mut KernelThread> {
+    fn current_kernel_thread_ptr(&self) -> Option<*mut KernelThreadRunnable> {
         match self {
             CurrentExecutionState::Kernel(ExecutingThread::Running(kernel_thread_ptr)) => {
                 Some(*kernel_thread_ptr)
@@ -323,13 +323,13 @@ impl SchedulerCtx {
         SchedulerCtx { hart }
     }
 
-    pub(super) fn run_worker(&mut self, kernel_thread: &mut KernelThread) {
+    pub(super) fn run_worker(&mut self, kernel_thread: &mut KernelThreadRunnable) {
         unsafe {
             scheduler_thread::run_worker_thread_for_timeslice(self.hart, kernel_thread as *mut _)
         }
     }
 
-    pub(super) fn run_process(&mut self, process: &mut Process) -> ProcessPollResult {
+    pub(super) fn run_process(&mut self, process: &mut ProcessRunnable) -> ProcessPollResult {
         unsafe { scheduler_thread::run_process_for_timeslice(self.hart, process as *mut _) }
     }
 }
@@ -372,7 +372,7 @@ impl<'a> KernelThreadTrapCtx<'a> {
         KernelThreadTrapCtx { hart }
     }
 
-    pub(super) fn get_kernel_thread(&self) -> *mut KernelThread {
+    pub(super) fn get_kernel_thread(&self) -> *mut KernelThreadRunnable {
         kernel_thread::get_current_kernel_thread()
     }
 
@@ -411,7 +411,7 @@ impl<'a> UserProcessKernelThreadTrapCtx<'a> {
         UserProcessKernelThreadTrapCtx { hart }
     }
 
-    pub(super) fn get_process_ptr(&self) -> *mut Process {
+    pub(super) fn get_process_ptr(&self) -> *mut ProcessRunnable {
         process_kernel_thread::get_current_process_ptr()
     }
 
@@ -444,19 +444,21 @@ mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
+    use crate::trap::{bare_interrupts_off, bare_interrupts_on};
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::super::Hart;
-    use super::{KernelThread, Process, ProcessPollResult};
+    use super::{KernelThreadRunnable, ProcessPollResult, ProcessRunnable};
 
     pub(super) unsafe fn run_process_for_timeslice(
         hart: &Hart,
-        process_ptr: *mut Process,
+        process_ptr: *mut ProcessRunnable,
     ) -> ProcessPollResult {
+        bare_interrupts_off();
         hart.get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
-            if num_pauses > 1 {
-                panic!("scheduler thread cannot hold more than one lock (for process itself) across context switches, found: {} locks", num_pauses);
+            if num_pauses > 0 {
+                panic!("scheduler thread cannot hold locks across context switches, found: {} locks", num_pauses);
             }
         });
 
@@ -478,18 +480,21 @@ mod scheduler_thread {
         let poll_result = exec_state.pop_process();
         vm::activate_kernel_page_table();
 
+        bare_interrupts_on();
+
         poll_result
     }
 
     pub(super) unsafe fn run_worker_thread_for_timeslice(
         hart: &Hart,
-        kernel_thread_ptr: *mut KernelThread,
+        kernel_thread_ptr: *mut KernelThreadRunnable,
     ) {
+        bare_interrupts_off();
         // TODO: is this needed in case of worker threads?
         hart.get_current_thread_interrupts_status().with(|int_status| {
             let num_pauses = int_status.num_pauses;
-            if num_pauses > 1 {
-                panic!("scheduler thread cannot hold more than one lock (for thread struct itself) across context switches, found: {} locks", num_pauses);
+            if num_pauses > 0 {
+                panic!("scheduler thread cannot hold locks across context switches, found: {} locks", num_pauses);
             }
         });
 
@@ -504,15 +509,16 @@ mod scheduler_thread {
         fence(Ordering::SeqCst);
 
         hart_exec.pop_kernel_thread();
+        bare_interrupts_on();
     }
 }
 
 mod kernel_thread {
     use super::super::get_hart;
-    use super::KernelThread;
+    use super::KernelThreadRunnable;
 
     // TODO: make private
-    pub(super) fn get_current_kernel_thread() -> *mut KernelThread {
+    pub(super) fn get_current_kernel_thread() -> *mut KernelThreadRunnable {
         let exec_state = &get_hart().execution_state; // FIXME
         let kernel_thread = exec_state
             .current
@@ -586,9 +592,9 @@ mod kernel_thread_trap {
 
 mod process_kernel_thread {
     use super::super::get_hart;
-    use super::Process;
+    use super::ProcessRunnable;
 
-    pub(super) fn get_current_process_ptr() -> *mut Process {
+    pub(super) fn get_current_process_ptr() -> *mut ProcessRunnable {
         let exec_state = &get_hart().execution_state; // FIXME
         exec_state
             .current_process_ptr()

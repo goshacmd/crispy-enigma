@@ -1,7 +1,6 @@
 //! Supervisor mode trap handling
 
 use core::arch::{asm, global_asm};
-use core::mem;
 
 use crate::arch::get_hartid;
 use crate::device::plic;
@@ -92,7 +91,7 @@ pub fn interrupts_enabled() -> bool {
 
 #[inline]
 /// Enables device interrupts
-fn bare_interrupts_on() {
+pub fn bare_interrupts_on() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(true));
 }
 #[inline]

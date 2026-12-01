@@ -15,7 +15,7 @@ use hart_exec_state::{HartExecutionState, KernelThreadTrapCtx, SchedulerCtx, Sch
 use process::{create_process, ProcessPollResult};
 use scheduler::RoundRobinScheduler;
 
-pub use process::{Process, ProcessId};
+pub use process::{ProcessId, ProcessRunnable};
 
 static SCHEDULER: Global<RoundRobinScheduler> =
     Global::new("scheduler already initialized", "scheduler not initialized");
@@ -101,7 +101,7 @@ impl Hart {
 
     pub unsafe fn in_exe_kernel_trap_handler_and_switch(
         &self,
-        cb: impl FnOnce(*mut hart_exec_state::KernelThread) -> ExeKernelThreadTrapOutcome,
+        cb: impl FnOnce(*mut hart_exec_state::KernelThreadRunnable) -> ExeKernelThreadTrapOutcome,
     ) -> ! {
         let kernel_thread_trap_ctx = KernelThreadTrapCtx::enter(&self);
         let outcome = cb(kernel_thread_trap_ctx.get_kernel_thread());
@@ -117,7 +117,7 @@ impl Hart {
 
     pub unsafe fn in_exe_user_trap_handler_and_switch(
         &self,
-        cb: impl FnOnce(*mut process::Process) -> ExeUserTrapOutcome,
+        cb: impl FnOnce(*mut process::ProcessRunnable) -> ExeUserTrapOutcome,
     ) -> ! {
         let user_process_trap_ctx = UserProcessKernelThreadTrapCtx::enter(self);
         let outcome = cb(user_process_trap_ctx.get_process_ptr());
