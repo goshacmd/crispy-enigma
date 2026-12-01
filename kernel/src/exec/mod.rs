@@ -10,7 +10,7 @@ pub mod context_switch;
 mod hart_exec_state;
 mod process;
 mod scheduler;
-pub mod syscall;
+mod syscall;
 mod worker;
 
 use context_switch::CPURegisters;
