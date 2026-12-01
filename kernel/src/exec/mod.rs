@@ -1,8 +1,10 @@
+use core::cell::Cell;
+
 use crate::exec::hart_exec_state::UserProcessKernelThreadTrapCtx;
 use crate::program_loader;
 use crate::riscv::s_csr::Exception as CPUException;
 use crate::share::{hart_local, Global};
-use crate::trap::ThreadInterruptsStatus;
+use crate::trap::InterruptsStatus;
 
 pub mod context_switch;
 mod hart_exec_state;
@@ -147,10 +149,8 @@ impl Hart {
         }
     }
 
-    pub fn get_current_thread_interrupts_status(
-        &self,
-    ) -> &hart_exec_state::ThreadLocal<ThreadInterruptsStatus> {
-        self.execution_state.get_current_thread_interrupts_status()
+    pub fn get_interrupts_status(&self) -> &Cell<InterruptsStatus> {
+        self.execution_state.get_interrupts_status()
     }
 
     pub fn _construct_scheduler_ctx_(&'static self) -> SchedulerCtx {

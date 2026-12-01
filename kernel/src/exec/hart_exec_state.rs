@@ -1,11 +1,9 @@
-use core::cell::UnsafeCell;
+use core::cell::{Cell, UnsafeCell};
 use core::mem;
 use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
-use crate::trap::{
-    activate_kernel_interrupt_handler, stop_hart_if_panicked, ThreadInterruptsStatus,
-};
+use crate::trap::{activate_kernel_interrupt_handler, stop_hart_if_panicked, InterruptsStatus};
 
 use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
 use super::process::{ProcessPollResult, ProcessRunnable};
@@ -17,13 +15,11 @@ use super::Hart;
 /// Separate structs for scheduler thread, worker thread, & process trampoline thread
 struct SchedulerThread {
     yield_context: KernelThreadYieldContext,
-    interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
 impl SchedulerThread {
     const fn new() -> Self {
         SchedulerThread {
             yield_context: KernelThreadYieldContext::empty(),
-            interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
     }
 }
@@ -33,7 +29,6 @@ pub struct KernelThreadRunnable {
     entry: fn() -> !,
     trapframe: Trapframe,
     trampoline_context: KernelThreadYieldContext,
-    interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
 impl KernelThreadRunnable {
     pub fn new(entry: fn() -> !, stack_start: VirtualAddress) -> Self {
@@ -49,7 +44,6 @@ impl KernelThreadRunnable {
                 kernel_thread_trap::switch_to_kernel_thread_first_time,
                 stack_start,
             ),
-            interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
     }
 
@@ -62,7 +56,6 @@ unsafe impl Sync for KernelThreadRunnable {}
 pub struct ProcessTrampolineKernelThread {
     stack_start: VirtualAddress,
     yield_context: KernelThreadYieldContext,
-    interrupts_status: ThreadLocal<ThreadInterruptsStatus>,
 }
 impl ProcessTrampolineKernelThread {
     pub fn new(kernel_stack_start: VirtualAddress) -> Self {
@@ -72,7 +65,6 @@ impl ProcessTrampolineKernelThread {
                 process_kernel_thread_trap::switch_to_user_mode,
                 kernel_stack_start,
             ),
-            interrupts_status: ThreadLocal::new(ThreadInterruptsStatus::empty()),
         }
     }
 }
@@ -80,60 +72,31 @@ impl ProcessTrampolineKernelThread {
 /// Holds data that is meant to be shared between threads on the same hart, as a form of inter-thread communication
 /// (e.g. between the scheduler thread and kernel thread in user process)
 struct InterThreadCell<T: Sync> {
-    inner: UnsafeCell<T>,
+    inner: Cell<T>,
 }
 impl<T: Sync> InterThreadCell<T> {
     const fn new(initial: T) -> Self {
         InterThreadCell {
-            inner: UnsafeCell::new(initial),
+            inner: Cell::new(initial),
         }
     }
 
     /// Returns previous value and replaces cell contents with `new_val`
     fn replace(&self, new_val: T) -> T {
-        mem::replace(unsafe { &mut *self.inner.get() }, new_val)
+        self.inner.replace(new_val)
     }
 
     /// Replaces cell contents and drops previous value
     fn set(&self, new_val: T) {
-        let old = self.replace(new_val);
-        drop(old);
+        self.inner.set(new_val);
     }
 }
 impl<T: Sync + Copy> InterThreadCell<T> {
     /// Returns a copy
     fn get(&self) -> T {
-        unsafe { *self.inner.get() }
+        self.inner.get()
     }
 }
-
-/// Represents data that is local to a thread and that can only be changed by the thread
-pub struct ThreadLocal<T> {
-    inner: UnsafeCell<T>,
-}
-impl<T> ThreadLocal<T> {
-    const fn new(initial: T) -> Self {
-        ThreadLocal {
-            inner: UnsafeCell::new(initial),
-        }
-    }
-
-    /// While running on a given thread, values of thread locals are supposed to be read & modified with a `with` block,
-    /// which provides an exclusive reference to the inner value
-    pub fn with<F, R>(&self, f: F) -> R
-    where
-        F: FnOnce(&mut T) -> R,
-    {
-        let val_ref = unsafe { &mut *self.inner.get() };
-        f(val_ref)
-    }
-
-    /// Get a shared reference to the inner value, meant to be used by inter-thread code (such as the context-switching logic)
-    fn get(&self) -> &T {
-        unsafe { &*self.inner.get() }
-    }
-}
-// TODO: un-impl Send & Sync for ThreadLocal<T>
 
 /// Represents the current status of a hart, which includes:
 /// 1) saved thread context of main (scheduler) kernel thread, which there is only one per hart
@@ -143,6 +106,7 @@ pub(super) struct HartExecutionState {
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: SchedulerThread,
     is_in_interrupt_handler: AtomicBool,
+    interrupt_status: Cell<InterruptsStatus>,
 }
 impl HartExecutionState {
     pub(super) const fn new() -> Self {
@@ -150,6 +114,7 @@ impl HartExecutionState {
             current: InterThreadCell::new(CurrentExecutionState::Scheduler),
             scheduler_thread: SchedulerThread::new(),
             is_in_interrupt_handler: AtomicBool::new(false),
+            interrupt_status: Cell::new(InterruptsStatus::empty()),
         }
     }
 
@@ -231,20 +196,8 @@ impl HartExecutionState {
         unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ }
     }
 
-    pub(super) fn get_current_thread_interrupts_status(
-        &self,
-    ) -> &ThreadLocal<ThreadInterruptsStatus> {
-        match self.current.get() {
-            CurrentExecutionState::Process(ExecutingProcess::Running(process_ptr)) => {
-                &unsafe { &*process_ptr }
-                    .kernel_trampoline_thread()
-                    .interrupts_status
-            }
-            CurrentExecutionState::Kernel(ExecutingThread::Running(kernel_thread_ptr)) => {
-                &unsafe { &*kernel_thread_ptr }.interrupts_status
-            }
-            _ => &self.scheduler_thread.interrupts_status,
-        }
+    pub(super) fn get_interrupts_status(&self) -> &Cell<InterruptsStatus> {
+        &self.interrupt_status
     }
 
     #[inline]
@@ -444,7 +397,7 @@ mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
-    use crate::trap::{bare_interrupts_off, bare_interrupts_on};
+    use crate::trap::{bare_interrupts_off, bare_interrupts_on, InterruptsStatus};
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::super::Hart;
@@ -455,12 +408,19 @@ mod scheduler_thread {
         process_ptr: *mut ProcessRunnable,
     ) -> ProcessPollResult {
         bare_interrupts_off();
-        hart.get_current_thread_interrupts_status().with(|int_status| {
-            let num_pauses = int_status.num_pauses;
-            if num_pauses > 0 {
-                panic!("scheduler thread cannot hold locks across context switches, found: {} locks", num_pauses);
+
+        match hart.get_interrupts_status().get() {
+            InterruptsStatus::Unpaused => {}
+            InterruptsStatus::Paused {
+                depth,
+                prev_enabled: _,
+            } => {
+                panic!(
+                    "scheduler thread cannot hold locks across context switches, found: {} locks",
+                    depth
+                );
             }
-        });
+        }
 
         let exec_state = &hart.execution_state; // FIXME
         exec_state.put_process(process_ptr);
@@ -491,12 +451,18 @@ mod scheduler_thread {
     ) {
         bare_interrupts_off();
         // TODO: is this needed in case of worker threads?
-        hart.get_current_thread_interrupts_status().with(|int_status| {
-            let num_pauses = int_status.num_pauses;
-            if num_pauses > 0 {
-                panic!("scheduler thread cannot hold locks across context switches, found: {} locks", num_pauses);
+        match hart.get_interrupts_status().get() {
+            InterruptsStatus::Unpaused => {}
+            InterruptsStatus::Paused {
+                depth,
+                prev_enabled: _,
+            } => {
+                panic!(
+                    "scheduler thread cannot hold locks across context switches, found: {} locks",
+                    depth
+                );
             }
-        });
+        }
 
         let hart_exec = &hart.execution_state; // FIXME
         hart_exec.put_kernel_thread(kernel_thread_ptr);
@@ -609,6 +575,7 @@ mod process_kernel_thread_trap {
     use crate::riscv::s_csr;
     use crate::trap::{
         activate_user_process_interrupt_handler, bare_interrupts_off, interrupts_enabled,
+        InterruptsStatus,
     };
 
     use super::super::context_switch::{
@@ -624,18 +591,22 @@ mod process_kernel_thread_trap {
             panic!("switch to main interruptable");
         }
 
-        get_hart().get_current_thread_interrupts_status().with(|int_status| {
-            // FIXME: RUST WEIRD: weirdly, this does not seem to work properly, try this:
-            // println!(
-            //     "i {:?}, {:?}",
-            //     int_status.num_pauses,
-            //     int_status.num_pauses != 0
-            // );
-            // prints "1, true" and yet the conditional branch does not run
-            if int_status.num_pauses > 0 {
-                panic!("process kernel thread cannot hold any locks across switches to main thread, found: {} locks", int_status.num_pauses);
+        // FIXME: RUST WEIRD: weirdly, this does not seem to work properly, try this:
+        // println!(
+        //     "i {:?}, {:?}",
+        //     int_status.num_pauses,
+        //     int_status.num_pauses != 0
+        // );
+        // prints "1, true" and yet the conditional branch does not run
+        match get_hart().get_interrupts_status().get() {
+            InterruptsStatus::Unpaused => {}
+            InterruptsStatus::Paused {
+                depth,
+                prev_enabled: _,
+            } => {
+                panic!("process kernel thread cannot hold any locks across switches to main thread, found: {} locks", depth);
             }
-        });
+        }
 
         let exec_state = &get_hart().execution_state; // FIXME
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();

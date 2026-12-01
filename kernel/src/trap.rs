@@ -1,6 +1,7 @@
 //! Supervisor mode trap handling
 
 use core::arch::{asm, global_asm};
+use core::num::NonZeroUsize;
 
 use crate::arch::get_hartid;
 use crate::device::plic;
@@ -67,17 +68,54 @@ fn setup_interrupt_stack(base_stack_addr: usize, hartid: usize) {
     }
 }
 
-#[derive(Debug)]
-pub struct ThreadInterruptsStatus {
-    pub num_pauses: isize,
-    pub prev_interrupts_enabled: bool,
+#[derive(Debug, Copy, Clone)]
+pub enum InterruptsStatus {
+    Unpaused,
+    Paused {
+        depth: NonZeroUsize,
+        prev_enabled: bool,
+    },
 }
-impl ThreadInterruptsStatus {
+impl InterruptsStatus {
     pub const fn empty() -> Self {
-        // TODO: is it reasonable to default `prev_interrupts_enabled` to `true`?
-        ThreadInterruptsStatus {
-            num_pauses: 0,
-            prev_interrupts_enabled: true,
+        InterruptsStatus::Unpaused
+    }
+
+    fn pause(&self, old: bool) -> Self {
+        match self {
+            InterruptsStatus::Unpaused => InterruptsStatus::Paused {
+                depth: NonZeroUsize::new(1).unwrap(),
+                prev_enabled: old,
+            },
+            InterruptsStatus::Paused {
+                depth,
+                prev_enabled,
+            } => InterruptsStatus::Paused {
+                depth: NonZeroUsize::new(depth.get() + 1).unwrap(),
+                prev_enabled: *prev_enabled,
+            },
+        }
+    }
+
+    fn unpause(&self) -> (Self, bool) {
+        match self {
+            InterruptsStatus::Unpaused => panic!("already unpaused"),
+            InterruptsStatus::Paused {
+                depth,
+                prev_enabled,
+            } => {
+                if depth.get() == 1 {
+                    (InterruptsStatus::Unpaused, *prev_enabled)
+                } else {
+                    (
+                        InterruptsStatus::Paused {
+                            depth: NonZeroUsize::new(depth.get() - 1).unwrap(),
+                            prev_enabled: *prev_enabled,
+                        },
+                        false,
+                    )
+                }
+            }
         }
     }
 }
@@ -117,6 +155,7 @@ where
 /// (as is the case inside interrupt handlers - we don't want to accidentally enable interrupts while inside an interrupt handler)
 pub struct InterruptPauseGuard {
     created_while_in_interrupt_handler: bool,
+    _phantom: core::marker::PhantomData<*const ()>, // unimpl Send
 }
 // TODO: ideally should disallow automatic `Drop` so that unpause is always done manually
 impl InterruptPauseGuard {
@@ -124,6 +163,7 @@ impl InterruptPauseGuard {
         let created_while_in_interrupt_handler = get_hart().is_in_interrupt_handler();
         InterruptPauseGuard {
             created_while_in_interrupt_handler,
+            _phantom: core::marker::PhantomData,
         }
     }
 }
@@ -159,14 +199,9 @@ fn _pause_interrupts() {
 
     bare_interrupts_off();
 
-    get_hart()
-        .get_current_thread_interrupts_status()
-        .with(|int_status| {
-            if int_status.num_pauses == 0 {
-                int_status.prev_interrupts_enabled = old;
-            }
-            int_status.num_pauses += 1;
-        });
+    let interrupts_status_cell = get_hart().get_interrupts_status();
+    let int_status = interrupts_status_cell.get();
+    interrupts_status_cell.set(int_status.pause(old));
 }
 
 fn _unpause_interrupts() {
@@ -174,19 +209,14 @@ fn _unpause_interrupts() {
         panic!("interrupts already enabled");
     }
 
-    get_hart()
-        .get_current_thread_interrupts_status()
-        .with(|int_status| {
-            if int_status.num_pauses < 1 {
-                panic!("invalid interrupts state");
-            }
+    let interrupts_status_cell = get_hart().get_interrupts_status();
+    let int_status = interrupts_status_cell.get();
+    let (next, should_reenable) = int_status.unpause();
+    interrupts_status_cell.set(next);
 
-            int_status.num_pauses -= 1;
-
-            if int_status.num_pauses == 0 && int_status.prev_interrupts_enabled {
-                bare_interrupts_on();
-            }
-        });
+    if should_reenable {
+        bare_interrupts_on();
+    }
 }
 
 // clock interrupt is raised in machine mode as supervisor software interrupt
