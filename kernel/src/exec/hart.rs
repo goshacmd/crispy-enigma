@@ -741,7 +741,7 @@ impl<'a> Drop for UserProcessKernelThreadTrapCtx<'a> {
 
 /// Utilities that only make sense when we're on the main kernel thread (scheduler)
 mod scheduler_thread {
-    use core::sync::atomic::{fence, Ordering};
+    use core::sync::atomic::{compiler_fence, Ordering};
 
     use crate::memory::vm;
     use crate::trap::{bare_interrupts_off, bare_interrupts_on};
@@ -779,9 +779,9 @@ mod scheduler_thread {
                 exec_state.get_scheduler_kernel_thread_yield_context_ptr();
             let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
-            fence(Ordering::SeqCst);
+            compiler_fence(Ordering::SeqCst);
             yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
-            fence(Ordering::SeqCst);
+            compiler_fence(Ordering::SeqCst);
         }
 
         let poll_result = exec_state.pop_process();
@@ -817,9 +817,9 @@ mod scheduler_thread {
         let scheduler_thread_context = hart_exec.get_scheduler_kernel_thread_yield_context_ptr();
         let kernel_thread_context = hart_exec.get_current_kernel_thread_yield_context_ptr();
 
-        fence(Ordering::SeqCst);
+        compiler_fence(Ordering::SeqCst);
         yield_hart_to_kernel_thread(scheduler_thread_context, kernel_thread_context);
-        fence(Ordering::SeqCst);
+        compiler_fence(Ordering::SeqCst);
 
         hart_exec.pop_kernel_thread();
         bare_interrupts_on();
