@@ -243,7 +243,7 @@ impl Drop for InterruptPauseGuard {
         if self.created_while_in_interrupt_handler {
             return;
         } else {
-            _unpause_interrupts();
+            _unpause_interrupts(get_hart());
         }
     }
 }
@@ -255,34 +255,32 @@ impl Drop for InterruptPauseGuard {
 /// `InterruptPauseGuard` ensures that the matching unpause will be performed
 #[must_use]
 pub fn pause_interrupts() -> InterruptPauseGuard {
-    let hart = super::get_hart();
+    let hart = get_hart();
     let guard = InterruptPauseGuard::new(hart);
 
     if guard.created_while_in_interrupt_handler {
         return guard;
     } else {
-        _pause_interrupts();
+        _pause_interrupts(hart);
         return guard;
     }
 }
 
-fn _pause_interrupts() {
+fn _pause_interrupts(hart: &Hart) {
     let old = interrupts_enabled();
 
     bare_interrupts_off();
 
-    let hart = super::get_hart();
     let interrupts_status_cell = hart.execution_state.get_interrupts_status();
     let int_status = interrupts_status_cell.get();
     interrupts_status_cell.set(int_status.pause(old));
 }
 
-fn _unpause_interrupts() {
+fn _unpause_interrupts(hart: &Hart) {
     if interrupts_enabled() {
         panic!("interrupts already enabled");
     }
 
-    let hart = super::get_hart();
     let interrupts_status_cell = hart.execution_state.get_interrupts_status();
     let int_status = interrupts_status_cell.get();
     let (next, should_reenable) = int_status.unpause();
@@ -519,10 +517,6 @@ impl HartExecutionState {
         );
     }
 
-    fn current_kernel_thread_ptr(&self) -> Option<*mut KernelThreadRunnable> {
-        self.current.get().current_kernel_thread_ptr()
-    }
-
     fn is_running_kernel_thread(&self) -> bool {
         self.current.get().current_kernel_thread_ptr().is_some()
     }
@@ -535,7 +529,7 @@ impl HartExecutionState {
     #[inline]
     fn get_current_kernel_thread_yield_context_ptr(&self) -> *const KernelThreadYieldContext {
         let kernel_thread_ptr = self
-            .current_kernel_thread_ptr()
+            .current_kernel_thread_runnable()
             .expect("no current kernel thread");
         unsafe { &(&*kernel_thread_ptr).trampoline_context as *const _ as *mut _ }
     }
@@ -689,7 +683,7 @@ impl<'a> KernelThreadTrapCtx<'a> {
     fn switch_to_scheduler(self) -> ! {
         self.hart.execution_state.mark_interrupt_handler_exit();
         unsafe {
-            kernel_thread_trap::switch_to_scheduler_thread();
+            kernel_thread_trap::switch_to_scheduler_thread(self.hart);
         }
     }
 
@@ -733,7 +727,7 @@ impl<'a> UserProcessKernelThreadTrapCtx<'a> {
         // TODO: clean up process memory on Completed or Failed
         // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
         unsafe {
-            process_kernel_thread_trap::switch_to_main(poll_result);
+            process_kernel_thread_trap::switch_to_main(self.hart, poll_result);
         }
     }
 
@@ -840,7 +834,7 @@ mod scheduler_thread {
 }
 
 mod kernel_thread {
-    use super::super::get_hart;
+    use super::get_hart;
 
     pub(super) extern "C" fn thread_start() -> ! {
         let thread_ptr = get_hart()
@@ -867,11 +861,10 @@ mod kernel_thread_trap {
     use crate::trap::{activate_kernel_thread_interrupt_handler, bare_interrupts_off};
 
     use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
-    use super::super::get_hart;
+    use super::{get_hart, Hart};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
-    pub(super) unsafe fn switch_to_scheduler_thread() -> ! {
-        let hart = get_hart();
+    pub(super) unsafe fn switch_to_scheduler_thread(hart: &Hart) -> ! {
         let exec_state = &hart.execution_state;
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
@@ -923,16 +916,13 @@ mod process_kernel_thread_trap {
     use super::super::context_switch::{
         restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
-    use super::super::get_hart;
-    use super::{InterruptsStatus, ProcessPollResult};
+    use super::{get_hart, Hart, InterruptsStatus, ProcessPollResult};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
-    pub(super) unsafe fn switch_to_main(poll_result: ProcessPollResult) -> ! {
+    pub(super) unsafe fn switch_to_main(hart: &Hart, poll_result: ProcessPollResult) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
         }
-
-        let hart = get_hart();
 
         // FIXME: RUST WEIRD: weirdly, this does not seem to work properly, try this:
         // println!(
