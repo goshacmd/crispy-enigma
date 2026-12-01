@@ -1,5 +1,4 @@
-use core::cell::{Cell, UnsafeCell};
-use core::mem;
+use core::cell::Cell;
 use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::memory::VirtualAddress;
@@ -196,6 +195,11 @@ impl HartExecutionState {
         unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ }
     }
 
+    // TODO: make private
+    pub(super) fn current_kernel_thread_runnable(&self) -> Option<*mut KernelThreadRunnable> {
+        self.current.get().current_kernel_thread_ptr()
+    }
+
     pub(super) fn get_interrupts_status(&self) -> &Cell<InterruptsStatus> {
         &self.interrupt_status
     }
@@ -326,7 +330,10 @@ impl<'a> KernelThreadTrapCtx<'a> {
     }
 
     pub(super) fn get_kernel_thread(&self) -> *mut KernelThreadRunnable {
-        kernel_thread::get_current_kernel_thread()
+        self.hart
+            .execution_state
+            .current_kernel_thread_runnable()
+            .expect("no current kernel thread")
     }
 
     pub(super) fn switch_to_scheduler(self) -> ! {
@@ -365,7 +372,10 @@ impl<'a> UserProcessKernelThreadTrapCtx<'a> {
     }
 
     pub(super) fn get_process_ptr(&self) -> *mut ProcessRunnable {
-        process_kernel_thread::get_current_process_ptr()
+        self.hart
+            .execution_state
+            .current_process_ptr()
+            .expect("no current process")
     }
 
     pub(super) fn switch_to_scheduler(self, poll_result: ProcessPollResult) -> ! {
@@ -481,21 +491,13 @@ mod scheduler_thread {
 
 mod kernel_thread {
     use super::super::get_hart;
-    use super::KernelThreadRunnable;
-
-    // TODO: make private
-    pub(super) fn get_current_kernel_thread() -> *mut KernelThreadRunnable {
-        let exec_state = &get_hart().execution_state; // FIXME
-        let kernel_thread = exec_state
-            .current
-            .get()
-            .current_kernel_thread_ptr()
-            .expect("no current kernel thread");
-        kernel_thread
-    }
 
     pub(super) extern "C" fn thread_start() -> ! {
-        let thread_ptr = get_current_kernel_thread();
+        let thread_ptr = get_hart()
+            .execution_state
+            .current_kernel_thread_runnable()
+            .expect("no current kernel thread");
+
         unsafe {
             let entry_fn = (*thread_ptr).entry;
             entry_fn();
@@ -516,7 +518,6 @@ mod kernel_thread_trap {
 
     use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
     use super::super::get_hart;
-    use super::kernel_thread::get_current_kernel_thread;
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
     pub(super) unsafe fn switch_to_scheduler_thread() -> ! {
@@ -546,25 +547,16 @@ mod kernel_thread_trap {
                 .set_spie(true),
         );
 
-        let thread_ptr = get_current_kernel_thread();
+        let thread_ptr = get_hart()
+            .execution_state
+            .current_kernel_thread_runnable()
+            .expect("no current kernel thread");
 
         let pc = unsafe { (*thread_ptr).trapframe.pc };
         // set program counter to kernel thread entry
         s_csr::set_sepc(pc as u64);
 
         restore_kernel_registers_and_sret(&(*thread_ptr).trapframe.regs);
-    }
-}
-
-mod process_kernel_thread {
-    use super::super::get_hart;
-    use super::ProcessRunnable;
-
-    pub(super) fn get_current_process_ptr() -> *mut ProcessRunnable {
-        let exec_state = &get_hart().execution_state; // FIXME
-        exec_state
-            .current_process_ptr()
-            .expect("no current process")
     }
 }
 
@@ -582,7 +574,6 @@ mod process_kernel_thread_trap {
         restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
     use super::super::get_hart;
-    use super::process_kernel_thread::get_current_process_ptr;
     use super::ProcessPollResult;
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
@@ -632,7 +623,10 @@ mod process_kernel_thread_trap {
         // return to user mode with interrupts enabled
         s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
 
-        let process_ptr = get_current_process_ptr();
+        let process_ptr = get_hart()
+            .execution_state
+            .current_process_ptr()
+            .expect("no current process");
 
         let trapframe_ptr: *mut Trapframe = unsafe { (*process_ptr).trapframe_ptr() };
         let pc = unsafe { (*trapframe_ptr).pc };
