@@ -1,4 +1,3 @@
-- [ ] per-hart interrupt pause state (once no lock is held by scheduler across timeslice)
 - [ ] combine `is_in_interrupt_handler` + `HartExecutionState`
 - [ ] `HartId` newtype
 - [ ] testing infra
