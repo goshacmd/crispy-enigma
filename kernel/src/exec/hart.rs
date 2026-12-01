@@ -1,11 +1,13 @@
 use core::cell::Cell;
+use core::num::NonZeroUsize;
 use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::arch::get_hartid;
 use crate::memory::VirtualAddress;
 use crate::riscv::s_csr::{self, Exception as CPUException, STrap};
 use crate::trap::{
-    activate_kernel_interrupt_handler, stop_hart_if_panicked, InterruptResult, InterruptsStatus,
+    activate_kernel_interrupt_handler, bare_interrupts_off, bare_interrupts_on, interrupts_enabled,
+    stop_hart_if_panicked, InterruptResult,
 };
 
 use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
@@ -25,10 +27,6 @@ impl Hart {
             execution_state: HartExecutionState::new(),
             _phantom: core::marker::PhantomData,
         }
-    }
-
-    pub fn is_in_interrupt_handler(&self) -> bool {
-        self.execution_state.is_in_interrupt_handler()
     }
 
     pub unsafe fn handle_kernel_trap(
@@ -197,12 +195,144 @@ impl Hart {
         }
     }
 
-    pub fn get_interrupts_status(&self) -> &Cell<InterruptsStatus> {
-        self.execution_state.get_interrupts_status()
-    }
-
     pub fn _construct_scheduler_ctx_(&'static self) -> SchedulerCtx {
         unsafe { SchedulerCtx::new(&self) }
+    }
+}
+
+/// Run the passed closure by pausing interrupts before execution and unpausing after.
+/// Calls to `without_interrupts` are ok to nest. See comment for `pause_interrupts`
+pub fn without_interrupts<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    let pause_guard = pause_interrupts();
+    let ret = f();
+    drop(pause_guard);
+    ret
+}
+
+/// Preempts interrupts until it's dropped.
+/// Aware of whether it was created in an interrupt handler or not so that the matching unpause is not performed if the pause was not actually performed
+/// (as is the case inside interrupt handlers - we don't want to accidentally enable interrupts while inside an interrupt handler)
+pub struct InterruptPauseGuard {
+    created_while_in_interrupt_handler: bool,
+    _phantom: core::marker::PhantomData<*const ()>, // unimpl Send
+}
+// TODO: ideally should disallow automatic `Drop` so that unpause is always done manually
+impl InterruptPauseGuard {
+    fn new(hart: &Hart) -> Self {
+        let created_while_in_interrupt_handler = hart.execution_state.is_in_interrupt_handler();
+        InterruptPauseGuard {
+            created_while_in_interrupt_handler,
+            _phantom: core::marker::PhantomData,
+        }
+    }
+}
+impl Drop for InterruptPauseGuard {
+    fn drop(&mut self) {
+        if self.created_while_in_interrupt_handler {
+            return;
+        } else {
+            _unpause_interrupts();
+        }
+    }
+}
+
+/// If possible, prefer `without_interrupts`.
+/// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
+/// Interrupts are actually unpaused when number of pauses and unpauses are equal.
+/// If interrupts were initially off, then they will stay off.
+/// `InterruptPauseGuard` ensures that the matching unpause will be performed
+#[must_use]
+pub fn pause_interrupts() -> InterruptPauseGuard {
+    let hart = super::get_hart();
+    let guard = InterruptPauseGuard::new(hart);
+
+    if guard.created_while_in_interrupt_handler {
+        return guard;
+    } else {
+        _pause_interrupts();
+        return guard;
+    }
+}
+
+fn _pause_interrupts() {
+    let old = interrupts_enabled();
+
+    bare_interrupts_off();
+
+    let hart = super::get_hart();
+    let interrupts_status_cell = hart.execution_state.get_interrupts_status();
+    let int_status = interrupts_status_cell.get();
+    interrupts_status_cell.set(int_status.pause(old));
+}
+
+fn _unpause_interrupts() {
+    if interrupts_enabled() {
+        panic!("interrupts already enabled");
+    }
+
+    let hart = super::get_hart();
+    let interrupts_status_cell = hart.execution_state.get_interrupts_status();
+    let int_status = interrupts_status_cell.get();
+    let (next, should_reenable) = int_status.unpause();
+    interrupts_status_cell.set(next);
+
+    if should_reenable {
+        bare_interrupts_on();
+    }
+}
+
+#[derive(Debug, Copy, Clone)]
+enum InterruptsStatus {
+    Unpaused,
+    Paused {
+        depth: NonZeroUsize,
+        prev_enabled: bool,
+    },
+}
+impl InterruptsStatus {
+    const fn empty() -> Self {
+        InterruptsStatus::Unpaused
+    }
+
+    fn pause(&self, old: bool) -> Self {
+        match self {
+            InterruptsStatus::Unpaused => InterruptsStatus::Paused {
+                depth: NonZeroUsize::new(1).unwrap(),
+                prev_enabled: old,
+            },
+            InterruptsStatus::Paused {
+                depth,
+                prev_enabled,
+            } => InterruptsStatus::Paused {
+                depth: NonZeroUsize::new(depth.get() + 1).unwrap(),
+                prev_enabled: *prev_enabled,
+            },
+        }
+    }
+
+    fn unpause(&self) -> (Self, bool) {
+        match self {
+            InterruptsStatus::Unpaused => panic!("already unpaused"),
+            InterruptsStatus::Paused {
+                depth,
+                prev_enabled,
+            } => {
+                if depth.get() == 1 {
+                    (InterruptsStatus::Unpaused, *prev_enabled)
+                } else {
+                    (
+                        InterruptsStatus::Paused {
+                            depth: NonZeroUsize::new(depth.get() - 1).unwrap(),
+                            prev_enabled: *prev_enabled,
+                        },
+                        false,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -618,11 +748,11 @@ mod scheduler_thread {
     use core::sync::atomic::{fence, Ordering};
 
     use crate::memory::vm;
-    use crate::trap::{bare_interrupts_off, bare_interrupts_on, InterruptsStatus};
+    use crate::trap::{bare_interrupts_off, bare_interrupts_on};
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::super::Hart;
-    use super::{KernelThreadRunnable, ProcessPollResult, ProcessRunnable};
+    use super::{InterruptsStatus, KernelThreadRunnable, ProcessPollResult, ProcessRunnable};
 
     pub(super) unsafe fn run_process_for_timeslice(
         hart: &Hart,
@@ -630,7 +760,7 @@ mod scheduler_thread {
     ) -> ProcessPollResult {
         bare_interrupts_off();
 
-        match hart.get_interrupts_status().get() {
+        match hart.execution_state.get_interrupts_status().get() {
             InterruptsStatus::Unpaused => {}
             InterruptsStatus::Paused {
                 depth,
@@ -643,7 +773,7 @@ mod scheduler_thread {
             }
         }
 
-        let exec_state = &hart.execution_state; // FIXME
+        let exec_state = &hart.execution_state;
         exec_state.put_process(process_ptr);
         // TODO: asid management
         vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
@@ -672,7 +802,7 @@ mod scheduler_thread {
     ) {
         bare_interrupts_off();
         // TODO: is this needed in case of worker threads?
-        match hart.get_interrupts_status().get() {
+        match hart.execution_state.get_interrupts_status().get() {
             InterruptsStatus::Unpaused => {}
             InterruptsStatus::Paused {
                 depth,
@@ -732,7 +862,8 @@ mod kernel_thread_trap {
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
     pub(super) unsafe fn switch_to_scheduler_thread() -> ! {
-        let exec_state = &get_hart().execution_state; // FIXME
+        let hart = get_hart();
+        let exec_state = &hart.execution_state;
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
         // no need to exec_state.pop_kernel_thread() — already in kernel thread
@@ -778,20 +909,21 @@ mod process_kernel_thread_trap {
     use crate::riscv::s_csr;
     use crate::trap::{
         activate_user_process_interrupt_handler, bare_interrupts_off, interrupts_enabled,
-        InterruptsStatus,
     };
 
     use super::super::context_switch::{
         restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
     use super::super::get_hart;
-    use super::ProcessPollResult;
+    use super::{InterruptsStatus, ProcessPollResult};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
     pub(super) unsafe fn switch_to_main(poll_result: ProcessPollResult) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
         }
+
+        let hart = get_hart();
 
         // FIXME: RUST WEIRD: weirdly, this does not seem to work properly, try this:
         // println!(
@@ -800,7 +932,7 @@ mod process_kernel_thread_trap {
         //     int_status.num_pauses != 0
         // );
         // prints "1, true" and yet the conditional branch does not run
-        match get_hart().get_interrupts_status().get() {
+        match hart.execution_state.get_interrupts_status().get() {
             InterruptsStatus::Unpaused => {}
             InterruptsStatus::Paused {
                 depth,
@@ -810,7 +942,7 @@ mod process_kernel_thread_trap {
             }
         }
 
-        let exec_state = &get_hart().execution_state; // FIXME
+        let exec_state = &hart.execution_state;
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
         exec_state.set_poll_result(poll_result);

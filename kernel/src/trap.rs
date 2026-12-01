@@ -1,7 +1,6 @@
 //! Supervisor mode trap handling
 
 use core::arch::{asm, global_asm};
-use core::num::NonZeroUsize;
 
 use crate::arch::get_hartid;
 use crate::device::plic;
@@ -65,58 +64,6 @@ fn setup_interrupt_stack(base_stack_addr: usize, hartid: usize) {
     }
 }
 
-#[derive(Debug, Copy, Clone)]
-pub enum InterruptsStatus {
-    Unpaused,
-    Paused {
-        depth: NonZeroUsize,
-        prev_enabled: bool,
-    },
-}
-impl InterruptsStatus {
-    pub const fn empty() -> Self {
-        InterruptsStatus::Unpaused
-    }
-
-    fn pause(&self, old: bool) -> Self {
-        match self {
-            InterruptsStatus::Unpaused => InterruptsStatus::Paused {
-                depth: NonZeroUsize::new(1).unwrap(),
-                prev_enabled: old,
-            },
-            InterruptsStatus::Paused {
-                depth,
-                prev_enabled,
-            } => InterruptsStatus::Paused {
-                depth: NonZeroUsize::new(depth.get() + 1).unwrap(),
-                prev_enabled: *prev_enabled,
-            },
-        }
-    }
-
-    fn unpause(&self) -> (Self, bool) {
-        match self {
-            InterruptsStatus::Unpaused => panic!("already unpaused"),
-            InterruptsStatus::Paused {
-                depth,
-                prev_enabled,
-            } => {
-                if depth.get() == 1 {
-                    (InterruptsStatus::Unpaused, *prev_enabled)
-                } else {
-                    (
-                        InterruptsStatus::Paused {
-                            depth: NonZeroUsize::new(depth.get() - 1).unwrap(),
-                            prev_enabled: *prev_enabled,
-                        },
-                        false,
-                    )
-                }
-            }
-        }
-    }
-}
-
 #[inline]
 // FIXME: for some reason, reading sstatus (and possinly other csr's) via a function produces a different (wrong)
 // output than using an asm! block with the same instructions directly
@@ -133,87 +80,6 @@ pub fn bare_interrupts_on() {
 /// Disables device interrupts
 pub fn bare_interrupts_off() {
     s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
-}
-
-/// Run the passed closure by pausing interrupts before execution and unpausing after.
-/// Calls to `without_interrupts` are ok to nest. See comment for `pause_interrupts`
-pub fn without_interrupts<F, R>(f: F) -> R
-where
-    F: FnOnce() -> R,
-{
-    let pause_guard = pause_interrupts();
-    let ret = f();
-    drop(pause_guard);
-    ret
-}
-
-/// Preempts interrupts until it's dropped.
-/// Aware of whether it was created in an interrupt handler or not so that the matching unpause is not performed if the pause was not actually performed
-/// (as is the case inside interrupt handlers - we don't want to accidentally enable interrupts while inside an interrupt handler)
-pub struct InterruptPauseGuard {
-    created_while_in_interrupt_handler: bool,
-    _phantom: core::marker::PhantomData<*const ()>, // unimpl Send
-}
-// TODO: ideally should disallow automatic `Drop` so that unpause is always done manually
-impl InterruptPauseGuard {
-    fn new() -> Self {
-        let created_while_in_interrupt_handler = get_hart().is_in_interrupt_handler();
-        InterruptPauseGuard {
-            created_while_in_interrupt_handler,
-            _phantom: core::marker::PhantomData,
-        }
-    }
-}
-impl Drop for InterruptPauseGuard {
-    fn drop(&mut self) {
-        if self.created_while_in_interrupt_handler {
-            return;
-        } else {
-            _unpause_interrupts();
-        }
-    }
-}
-
-/// If possible, prefer `without_interrupts`.
-/// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
-/// Interrupts are actually unpaused when number of pauses and unpauses are equal.
-/// If interrupts were initially off, then they will stay off.
-/// `InterruptPauseGuard` ensures that the matching unpause will be performed
-#[must_use]
-pub fn pause_interrupts() -> InterruptPauseGuard {
-    let guard = InterruptPauseGuard::new();
-
-    if guard.created_while_in_interrupt_handler {
-        return guard;
-    } else {
-        _pause_interrupts();
-        return guard;
-    }
-}
-
-fn _pause_interrupts() {
-    let old = interrupts_enabled();
-
-    bare_interrupts_off();
-
-    let interrupts_status_cell = get_hart().get_interrupts_status();
-    let int_status = interrupts_status_cell.get();
-    interrupts_status_cell.set(int_status.pause(old));
-}
-
-fn _unpause_interrupts() {
-    if interrupts_enabled() {
-        panic!("interrupts already enabled");
-    }
-
-    let interrupts_status_cell = get_hart().get_interrupts_status();
-    let int_status = interrupts_status_cell.get();
-    let (next, should_reenable) = int_status.unpause();
-    interrupts_status_cell.set(next);
-
-    if should_reenable {
-        bare_interrupts_on();
-    }
 }
 
 // clock interrupt is raised in machine mode as supervisor software interrupt

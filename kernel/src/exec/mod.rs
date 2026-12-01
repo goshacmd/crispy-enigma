@@ -12,7 +12,7 @@ use hart::SchedulerCtx;
 use process::create_process;
 use scheduler::RoundRobinScheduler;
 
-pub use hart::Hart;
+pub use hart::{pause_interrupts, without_interrupts, Hart, InterruptPauseGuard};
 pub use process::{ProcessId, ProcessRunnable};
 
 static SCHEDULER: Global<RoundRobinScheduler> =

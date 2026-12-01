@@ -5,7 +5,7 @@ use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::arch::get_hartid;
-use crate::trap;
+use crate::exec;
 
 pub struct Spinlock<T> {
     inner_data: UnsafeCell<T>,
@@ -20,7 +20,7 @@ impl<T> Spinlock<T> {
     }
 
     pub fn lock(&self) -> SpinlockGuard<'_, T> {
-        let pause_guard = trap::pause_interrupts();
+        let pause_guard = exec::pause_interrupts();
         self.raw_lock.acquire();
         SpinlockGuard {
             lock: self,
@@ -29,7 +29,7 @@ impl<T> Spinlock<T> {
     }
 
     pub fn try_lock(&self) -> Option<SpinlockGuard<'_, T>> {
-        let pause_guard = trap::pause_interrupts();
+        let pause_guard = exec::pause_interrupts();
         if self.raw_lock.try_acquire() {
             Some(SpinlockGuard {
                 lock: self,
@@ -53,7 +53,7 @@ unsafe impl<T> Sync for Spinlock<T> {}
 
 pub struct SpinlockGuard<'a, T> {
     lock: &'a Spinlock<T>,
-    _pause_guard: trap::InterruptPauseGuard, // disable interrupts while the spinlock is held
+    _pause_guard: exec::InterruptPauseGuard, // disable interrupts while the spinlock is held
 }
 
 impl<'a, T> Drop for SpinlockGuard<'a, T> {

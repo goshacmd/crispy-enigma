@@ -12,7 +12,7 @@ use crossbeam::queue::SegQueue;
 
 use crate::memory::PhysicalAddress;
 use crate::platform::QemuVirtMachine::resolve_mmio_addr;
-use crate::{console, trap};
+use crate::{console, exec};
 
 const LCR: usize = 3; // line control register
 const LCR_EIGHT_BITS: u8 = 0b11;
@@ -76,7 +76,7 @@ impl Uart {
     /// Suitable for kernel use as it does not use interrupts
     pub fn putc_sync(&self, ch: char) {
         // TODO: see xv6 for interrupts, buffers, locks, and more. separate impl for kernel code and non-kernel code
-        trap::without_interrupts(|| {
+        exec::without_interrupts(|| {
             let ptr = self.mem_ptr();
             while !self.can_write_to_lcr() {}
             unsafe {
