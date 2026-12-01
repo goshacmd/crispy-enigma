@@ -688,7 +688,7 @@ impl<'a> KernelThreadTrapCtx<'a> {
         // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
         // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
         unsafe {
-            kernel_thread_trap::switch_to_kernel_thread_first_time(self.hart);
+            kernel_thread_trap::switch_to_kernel_thread(self.hart);
         }
     }
 }
@@ -877,10 +877,10 @@ mod kernel_thread_trap {
 
     pub(super) unsafe fn kernel_thread_trampoline() -> ! {
         let hart = get_hart();
-        switch_to_kernel_thread_first_time(hart);
+        switch_to_kernel_thread(hart);
     }
 
-    pub(super) unsafe fn switch_to_kernel_thread_first_time(hart: &Hart) -> ! {
+    pub(super) unsafe fn switch_to_kernel_thread(hart: &Hart) -> ! {
         bare_interrupts_off();
 
         activate_kernel_thread_interrupt_handler();
