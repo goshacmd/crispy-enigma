@@ -138,9 +138,6 @@ impl RoundRobinScheduler {
                 {
                     // this should unlock immediately since process is popped off the queue, so no other scheduler should have it
                     let mut process = boxed_process.lock();
-                    if matches!(process.state, ProcessState::Dead(_)) {
-                        continue;
-                    }
                     let _pid = process.pid;
                     // println!("[hart {}] running pid={}", hartid, pid);
                     let mut runnable = process.claim_runnable();
@@ -162,6 +159,8 @@ impl RoundRobinScheduler {
                                 "[hart {}] process pid={} exited with code {}",
                                 hartid, process.pid, exit_code
                             );
+                            // skip requeuing a dead process
+                            continue;
                         }
                         ProcessPollResult::Failed(exc) => {
                             process.mark_dead(ProcessTerminationCause::Fault(exc));
@@ -169,6 +168,8 @@ impl RoundRobinScheduler {
                                 "[hart {}] process pid={} terminated for {:?}",
                                 hartid, process.pid, exc
                             );
+                            // skip requeuing a dead process
+                            continue;
                         }
                     }
                 }
