@@ -45,6 +45,7 @@ impl Hart {
         sepc: u64,
         _sstatus: s_csr::Sstatus,
         scause: s_csr::Scause,
+        _stval: u64,
         handle_interrupt: fn(s_csr::Interrupt) -> InterruptResult,
     ) -> ! {
         let hartid = get_hartid();
@@ -75,6 +76,7 @@ impl Hart {
         sepc: u64,
         _sstatus: s_csr::Sstatus,
         scause: s_csr::Scause,
+        _stval: u64,
         handle_interrupt: fn(s_csr::Interrupt) -> InterruptResult,
     ) -> ! {
         self.in_exe_kernel_trap_handler_and_switch(|kernel_thread_ptr| {
@@ -108,6 +110,7 @@ impl Hart {
         sepc: u64,
         _sstatus: s_csr::Sstatus,
         scause: s_csr::Scause,
+        _stval: u64,
         handle_interrupt: fn(s_csr::Interrupt) -> InterruptResult,
     ) -> ! {
         self.in_exe_user_trap_handler_and_switch(|proc| {

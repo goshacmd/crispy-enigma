@@ -152,8 +152,9 @@ unsafe extern "C" fn kernel_trap_handler(regs: *mut CPURegisters) -> ! {
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
+    let stval = s_csr::stval();
 
-    get_hart().handle_kernel_trap(regs, sepc, sstatus, scause, handle_interrupt);
+    get_hart().handle_kernel_trap(regs, sepc, sstatus, scause, stval, handle_interrupt);
 }
 
 #[no_mangle]
@@ -161,8 +162,9 @@ unsafe extern "C" fn exe_kernel_thread_trap_handler(regs: *mut CPURegisters) -> 
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
+    let stval = s_csr::stval();
 
-    get_hart().handle_exe_kernel_thread_trap(regs, sepc, sstatus, scause, handle_interrupt);
+    get_hart().handle_exe_kernel_thread_trap(regs, sepc, sstatus, scause, stval, handle_interrupt);
 }
 
 #[no_mangle]
@@ -170,8 +172,9 @@ unsafe extern "C" fn exe_user_trap_handler(regs: *mut CPURegisters) -> ! {
     let sepc = s_csr::sepc();
     let sstatus = s_csr::sstatus();
     let scause = s_csr::scause();
+    let stval = s_csr::stval();
 
-    get_hart().handle_exe_user_trap(regs, sepc, sstatus, scause, handle_interrupt);
+    get_hart().handle_exe_user_trap(regs, sepc, sstatus, scause, stval, handle_interrupt);
 }
 
 // TODO: use hart interrupt stacks in trap handlers
