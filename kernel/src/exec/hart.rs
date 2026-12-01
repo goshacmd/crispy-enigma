@@ -389,7 +389,7 @@ impl KernelThreadRunnable {
                 stack_start.as_usize() - 128,
             ),
             trampoline_context: KernelThreadYieldContext::with_ra_and_sp(
-                kernel_thread_trap::switch_to_kernel_thread_first_time,
+                kernel_thread_trap::kernel_thread_trampoline,
                 stack_start,
             ),
         }
@@ -410,7 +410,7 @@ impl ProcessTrampolineKernelThread {
         ProcessTrampolineKernelThread {
             stack_start: kernel_stack_start,
             yield_context: KernelThreadYieldContext::with_ra_and_sp(
-                process_kernel_thread_trap::switch_to_user_mode,
+                process_kernel_thread_trap::user_trampoline,
                 kernel_stack_start,
             ),
         }
@@ -692,7 +692,7 @@ impl<'a> KernelThreadTrapCtx<'a> {
         // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
         // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
         unsafe {
-            kernel_thread_trap::switch_to_kernel_thread_first_time();
+            kernel_thread_trap::switch_to_kernel_thread_first_time(self.hart);
         }
     }
 }
@@ -735,7 +735,7 @@ impl<'a> UserProcessKernelThreadTrapCtx<'a> {
         self.hart.execution_state.mark_interrupt_handler_exit();
         // FIXME: why can't this just be restore_kernel_registers_and_sret?
         unsafe {
-            process_kernel_thread_trap::switch_to_user_mode();
+            process_kernel_thread_trap::switch_to_user_mode(self.hart);
         }
     }
 }
@@ -879,7 +879,12 @@ mod kernel_thread_trap {
         }
     }
 
-    pub(super) unsafe fn switch_to_kernel_thread_first_time() -> ! {
+    pub(super) unsafe fn kernel_thread_trampoline() -> ! {
+        let hart = get_hart();
+        switch_to_kernel_thread_first_time(hart);
+    }
+
+    pub(super) unsafe fn switch_to_kernel_thread_first_time(hart: &Hart) -> ! {
         bare_interrupts_off();
 
         activate_kernel_thread_interrupt_handler();
@@ -891,7 +896,7 @@ mod kernel_thread_trap {
                 .set_spie(true),
         );
 
-        let thread_ptr = get_hart()
+        let thread_ptr = hart
             .execution_state
             .current_kernel_thread_runnable()
             .expect("no current kernel thread");
@@ -957,7 +962,12 @@ mod process_kernel_thread_trap {
         }
     }
 
-    pub(super) unsafe fn switch_to_user_mode() -> ! {
+    pub(super) unsafe fn user_trampoline() -> ! {
+        let hart = get_hart();
+        switch_to_user_mode(hart);
+    }
+
+    pub(super) unsafe fn switch_to_user_mode(hart: &Hart) -> ! {
         // interrupt handling will resume once we're in user mode
         bare_interrupts_off();
         // while in user mode, use a different interrupt handler
@@ -965,7 +975,7 @@ mod process_kernel_thread_trap {
         // return to user mode with interrupts enabled
         s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
 
-        let process_ptr = get_hart()
+        let process_ptr = hart
             .execution_state
             .current_process_ptr()
             .expect("no current process");
