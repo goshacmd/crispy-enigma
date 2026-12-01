@@ -5,7 +5,7 @@ use crate::arch::get_hartid;
 use crate::memory::{vm, PPN};
 use crate::riscv::s_csr::Exception as CPUException;
 
-use super::{context_switch::Trapframe, hart_exec_state::ProcessTrampolineKernelThread};
+use super::{context_switch::Trapframe, hart::ProcessTrampolineKernelThread};
 
 /// Represents the result of running a process for a single timeslice
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

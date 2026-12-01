@@ -7,10 +7,8 @@ use crate::exec;
 use crate::memory::vm;
 use crate::spinlock::Spinlock;
 
-use super::hart_exec_state::KernelThreadRunnable;
-use super::process::{
-    Process, ProcessId, ProcessPollResult, ProcessState, ProcessTerminationCause,
-};
+use super::hart::KernelThreadRunnable;
+use super::process::{Process, ProcessId, ProcessPollResult, ProcessTerminationCause};
 use super::worker::worker_thread;
 
 // WIP
