@@ -25,6 +25,7 @@ pub fn get_hart() -> &'static Hart {
     HART.get()
 }
 
+#[repr(align(64))]
 pub struct Hart {
     execution_state: HartExecutionState,
     // make hart struct non-send and non-sync
@@ -494,10 +495,6 @@ impl HartExecutionState {
         self.current.get().current_process_ptr()
     }
 
-    fn is_running_process(&self) -> bool {
-        self.current.get().current_process_ptr().is_some()
-    }
-
     fn put_kernel_thread(&self, kernel_thread_ptr: *mut KernelThreadRunnable) {
         self.current
             .set(CurrentExecutionState::Kernel(ExecutingThread::Running(
@@ -515,10 +512,6 @@ impl HartExecutionState {
             "expected running kernel thread, found: {:?}",
             prev
         );
-    }
-
-    fn is_running_kernel_thread(&self) -> bool {
-        self.current.get().current_kernel_thread_ptr().is_some()
     }
 
     #[inline]
