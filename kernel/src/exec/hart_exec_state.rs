@@ -71,12 +71,12 @@ impl ProcessTrampolineKernelThread {
 
 /// Holds data that is meant to be shared between threads on the same hart, as a form of inter-thread communication
 /// (e.g. between the scheduler thread and kernel thread in user process)
-struct InterThreadCell<T: Sync> {
+struct HartCell<T: Sync> {
     inner: Cell<T>,
 }
-impl<T: Sync> InterThreadCell<T> {
+impl<T: Sync> HartCell<T> {
     const fn new(initial: T) -> Self {
-        InterThreadCell {
+        HartCell {
             inner: Cell::new(initial),
         }
     }
@@ -91,7 +91,7 @@ impl<T: Sync> InterThreadCell<T> {
         self.inner.set(new_val);
     }
 }
-impl<T: Sync + Copy> InterThreadCell<T> {
+impl<T: Sync + Copy> HartCell<T> {
     /// Returns a copy
     fn get(&self) -> T {
         self.inner.get()
@@ -102,7 +102,7 @@ impl<T: Sync + Copy> InterThreadCell<T> {
 /// 1) saved thread context of main (scheduler) kernel thread, which there is only one per hart
 /// 2) the task (process) that is currently being executed, if any
 pub(super) struct HartExecutionState {
-    current: InterThreadCell<CurrentExecutionState>,
+    current: HartCell<CurrentExecutionState>,
     // each hart has its own scheduler thread that is never moved to other harts
     scheduler_thread: SchedulerThread,
     is_in_interrupt_handler: AtomicBool,
@@ -111,7 +111,7 @@ pub(super) struct HartExecutionState {
 impl HartExecutionState {
     pub(super) const fn new() -> Self {
         HartExecutionState {
-            current: InterThreadCell::new(CurrentExecutionState::Scheduler),
+            current: HartCell::new(CurrentExecutionState::Scheduler),
             scheduler_thread: SchedulerThread::new(),
             is_in_interrupt_handler: AtomicBool::new(false),
             interrupt_status: Cell::new(InterruptsStatus::empty()),
