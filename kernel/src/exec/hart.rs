@@ -1,4 +1,4 @@
-use core::cell::Cell;
+use core::cell::{Cell, UnsafeCell};
 use core::num::NonZeroUsize;
 use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
@@ -248,12 +248,12 @@ struct GuestTrapInfo {
 /// Kernel threads have their own context (callee-saved registers, sp, ra) + their own thread locals
 /// Separate structs for scheduler thread, worker thread, & process trampoline thread
 struct SchedulerThread {
-    yield_context: KernelThreadYieldContext,
+    yield_context: UnsafeCell<KernelThreadYieldContext>,
 }
 impl SchedulerThread {
     const fn new() -> Self {
         SchedulerThread {
-            yield_context: KernelThreadYieldContext::empty(),
+            yield_context: UnsafeCell::new(KernelThreadYieldContext::empty()),
         }
     }
 }
@@ -261,44 +261,43 @@ impl SchedulerThread {
 pub struct KernelThreadRunnable {
     // kernel threads are supposed to run forever, and never quit
     entry: fn() -> !,
-    trapframe: Trapframe,
-    trampoline_context: KernelThreadYieldContext,
+    trapframe: UnsafeCell<Trapframe>,
+    trampoline_context: UnsafeCell<KernelThreadYieldContext>,
 }
 impl KernelThreadRunnable {
     pub fn new(entry: fn() -> !, stack_start: VirtualAddress) -> Self {
         KernelThreadRunnable {
             entry,
-            trapframe: Trapframe::with_pc_and_sp(
+            trapframe: UnsafeCell::new(Trapframe::with_pc_and_sp(
                 (kernel_thread::thread_start as *const ()).expose_provenance(),
                 // keep 128 bytes on the stack for trampoline
                 // FIXME: can this be avoided?
                 stack_start.as_usize() - 128,
-            ),
-            trampoline_context: KernelThreadYieldContext::with_ra_and_sp(
+            )),
+            trampoline_context: UnsafeCell::new(KernelThreadYieldContext::with_ra_and_sp(
                 kernel_thread_trap::kernel_thread_trampoline,
                 stack_start,
-            ),
+            )),
         }
     }
 
     pub fn trapframe_ptr(&self) -> *mut Trapframe {
-        &self.trapframe as *const _ as *mut _
+        self.trapframe.get()
     }
 }
-unsafe impl Sync for KernelThreadRunnable {}
 
 pub struct ProcessTrampolineKernelThread {
     stack_start: VirtualAddress,
-    yield_context: KernelThreadYieldContext,
+    yield_context: UnsafeCell<KernelThreadYieldContext>,
 }
 impl ProcessTrampolineKernelThread {
     pub fn new(kernel_stack_start: VirtualAddress) -> Self {
         ProcessTrampolineKernelThread {
             stack_start: kernel_stack_start,
-            yield_context: KernelThreadYieldContext::with_ra_and_sp(
+            yield_context: UnsafeCell::new(KernelThreadYieldContext::with_ra_and_sp(
                 process_kernel_thread_trap::user_trampoline,
                 kernel_stack_start,
-            ),
+            )),
         }
     }
 }
@@ -410,7 +409,7 @@ impl HartExecutionState {
 
     #[inline]
     fn get_scheduler_kernel_thread_yield_context_ptr(&self) -> *mut KernelThreadYieldContext {
-        &self.scheduler_thread.yield_context as *const _ as *mut _
+        self.scheduler_thread.yield_context.get()
     }
 
     #[inline]
@@ -418,13 +417,18 @@ impl HartExecutionState {
         let kernel_thread_ptr = self
             .current_kernel_thread_runnable()
             .expect("no current kernel thread");
-        unsafe { &(&*kernel_thread_ptr).trampoline_context as *const _ as *mut _ }
+        unsafe { (&*kernel_thread_ptr).trampoline_context.get() }
     }
 
     #[inline]
     fn get_current_process_kernel_thread_context_ptr(&self) -> *const KernelThreadYieldContext {
         let process_ptr = self.current_process_ptr().expect("no current process");
-        unsafe { &(&*process_ptr).kernel_trampoline_thread().yield_context as *const _ }
+        unsafe {
+            (&*process_ptr)
+                .kernel_trampoline_thread()
+                .yield_context
+                .get()
+        }
     }
 
     fn current_kernel_thread_runnable(&self) -> Option<*mut KernelThreadRunnable> {
@@ -819,11 +823,13 @@ mod kernel_thread_trap {
             .current_kernel_thread_runnable()
             .expect("no current kernel thread");
 
-        let pc = unsafe { (*thread_ptr).trapframe.pc };
+        let trapframe_ptr = unsafe { (*thread_ptr).trapframe_ptr() };
+
+        let pc = unsafe { (*trapframe_ptr).pc };
         // set program counter to kernel thread entry
         s_csr::set_sepc(pc as u64);
 
-        restore_kernel_registers_and_sret(&(*thread_ptr).trapframe.regs);
+        restore_kernel_registers_and_sret(&(*trapframe_ptr).regs);
     }
 }
 
@@ -836,9 +842,7 @@ mod process_kernel_thread_trap {
         activate_user_process_interrupt_handler, bare_interrupts_off, interrupts_enabled,
     };
 
-    use super::super::context_switch::{
-        restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
-    };
+    use super::super::context_switch::{restore_kernel_thread, restore_user_registers_and_sret};
     use super::{get_hart, GuestTrapInfo, Hart, InterruptsStatus};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
@@ -898,7 +902,7 @@ mod process_kernel_thread_trap {
             .current_process_ptr()
             .expect("no current process");
 
-        let trapframe_ptr: *mut Trapframe = unsafe { (*process_ptr).trapframe_ptr() };
+        let trapframe_ptr = unsafe { (*process_ptr).trapframe_ptr() };
         let pc = unsafe { (*trapframe_ptr).pc };
 
         // set program counter

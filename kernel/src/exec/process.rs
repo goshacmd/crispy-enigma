@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::arch::get_hartid;
@@ -97,13 +98,13 @@ impl Drop for Process {
 pub struct ProcessRunnable {
     pub pid: ProcessId, // duplicates the one in Process
     memory: vm::ProcessVirtualMemory,
-    trapframe: Box<Trapframe>,
+    trapframe: UnsafeCell<Trapframe>,
     kernel_trampoline_thread: ProcessTrampolineKernelThread,
 }
 impl ProcessRunnable {
     #[inline]
     pub fn trapframe_ptr(&self) -> *mut Trapframe {
-        self.trapframe.as_ref() as *const _ as *mut _
+        self.trapframe.get()
     }
 
     #[inline]
@@ -128,7 +129,7 @@ pub(super) fn create_process(program_code_buf: vm::PhysicalBuf<'_>) -> Process {
     let memory = vm::ProcessVirtualMemory::new_with_program(program)
         .expect("could not allocate memory for the process");
 
-    let trapframe = Box::new(Trapframe::with_pc_and_sp(
+    let trapframe = UnsafeCell::new(Trapframe::with_pc_and_sp(
         memory.code_start_virt_addr().as_usize(),
         memory.stack_start_virt_addr().as_usize(),
     ));
