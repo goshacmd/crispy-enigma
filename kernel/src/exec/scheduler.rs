@@ -26,18 +26,24 @@ struct KernelThread {
 
 impl KernelThread {
     fn claim_runnable(&mut self) -> Box<KernelThreadRunnable> {
-        assert!(
-            matches!(self.state, KernelThreadState::Runnable { inner: _ }),
-            "kernel worker thread already running, cannot claim"
-        );
-        match core::mem::replace(
-            &mut self.state,
-            KernelThreadState::Running {
-                on_hart: get_hartid(),
-            },
-        ) {
-            KernelThreadState::Runnable { inner } => inner,
-            _ => unreachable!(),
+        self.try_claim_runnable()
+            .expect("kernel worker thread already running, cannot claim")
+    }
+
+    fn try_claim_runnable(&mut self) -> Option<Box<KernelThreadRunnable>> {
+        match self.state {
+            KernelThreadState::Running { on_hart: _ } => None,
+            KernelThreadState::Runnable { inner: _ } => {
+                match core::mem::replace(
+                    &mut self.state,
+                    KernelThreadState::Running {
+                        on_hart: get_hartid(),
+                    },
+                ) {
+                    KernelThreadState::Runnable { inner } => Some(inner),
+                    KernelThreadState::Running { on_hart: _ } => unreachable!(),
+                }
+            }
         }
     }
 
@@ -117,15 +123,14 @@ impl RoundRobinScheduler {
         let hartid = get_hartid();
 
         loop {
-            // every other timeslice, run the worker
-            // TODO: better scheduling of worker threads
-            if hartid == 0 {
+            // every other timeslice, run the worker, on whichever hart is free
+            let maybe_worker_runnable = {
                 let mut worker_thread = self.worker_thread.lock();
-                let mut runnable = worker_thread.claim_runnable();
-                drop(worker_thread);
-                scheduler_ctx.run_worker(&mut runnable);
-                let mut worker_thread = self.worker_thread.lock();
-                worker_thread.reclaim(runnable);
+                worker_thread.try_claim_runnable()
+            };
+            if let Some(mut worker_runnable) = maybe_worker_runnable {
+                scheduler_ctx.run_worker(&mut worker_runnable);
+                self.worker_thread.lock().reclaim(worker_runnable);
             }
 
             // FIXME: RUST WEIRD: if i log `trap::interrupts_enabled()` here, it will be false
