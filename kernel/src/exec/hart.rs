@@ -42,23 +42,22 @@ impl Hart {
         let hartid = get_hartid();
         stop_hart_if_panicked();
         // kernel interrupt handler already active
-        self.in_kernel_trap_handler_and_switch(raw_trap_info, |trap_info| {
-            // TODO: print helpful info in case of kernel exceptions
+        let scheduler_trap_ctx = SchedulerTrapCtx::enter(&self);
+        let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
 
-            match trap_info.cause {
-                TrapCause::HandledDeviceInterrupt => {}
-                TrapCause::HandledTickInterrupt => {}
-                TrapCause::Exception(exc) => {
-                    // TODO: handle exceptions in kernel and user code differently
-                    panic!(
-                        "kernel exception occurred: {:?}, pc: {:x}, stval: {:x}, hart: {}",
-                        exc, trap_info.sepc, trap_info.stval, hartid
-                    );
-                }
+        match trap_info.cause {
+            TrapCause::HandledDeviceInterrupt => {}
+            TrapCause::HandledTickInterrupt => {}
+            TrapCause::Exception(exc) => {
+                // TODO: handle exceptions in kernel and user code differently
+                panic!(
+                    "kernel exception occurred: {:?}, pc: {:x}, stval: {:x}, hart: {}",
+                    exc, trap_info.sepc, trap_info.stval, hartid
+                );
             }
+        }
 
-            KernelTrapOutcome::ResumeKernel(trap_info.regs)
-        })
+        scheduler_trap_ctx.resume_kernel(trap_info.regs)
     }
 
     pub unsafe fn handle_exe_kernel_thread_trap(&self, raw_trap_info: RawTrapInfo) -> ! {
@@ -95,19 +94,6 @@ impl Hart {
             cause: trap_info.cause,
             stval: trap_info.stval,
         });
-    }
-
-    unsafe fn in_kernel_trap_handler_and_switch(
-        &self,
-        raw_trap_info: RawTrapInfo,
-        cb: impl FnOnce(TrapInfo) -> KernelTrapOutcome,
-    ) -> ! {
-        let scheduler_trap_ctx = SchedulerTrapCtx::enter(&self);
-        let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
-        let outcome = cb(trap_info);
-        match outcome {
-            KernelTrapOutcome::ResumeKernel(regs) => scheduler_trap_ctx.resume_kernel(regs),
-        }
     }
 
     pub fn _construct_scheduler_ctx_(&'static self) -> SchedulerCtx {
