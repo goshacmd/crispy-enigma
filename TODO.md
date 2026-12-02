@@ -1,5 +1,6 @@
 - [ ] combine `is_in_interrupt_handler` + `HartExecutionState`
 - [ ] single assembly trap handler that calls appropriate ctx trap handler depending on hart state
+- [ ] handle print garble when several harts panic concurrently
 - [ ] `HartId` newtype
 - [ ] testing infra
 - [ ] split off crates

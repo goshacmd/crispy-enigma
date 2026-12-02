@@ -4,7 +4,6 @@ use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::arch::get_hartid;
 use crate::memory::VirtualAddress;
-use crate::riscv::s_csr::{self, Exception as CPUException};
 use crate::share::hart_local;
 use crate::trap::{
     activate_kernel_interrupt_handler, bare_interrupts_off, bare_interrupts_on, interrupts_enabled,
@@ -14,7 +13,6 @@ use crate::trap::{
 
 use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
 use super::process::{ProcessPollResult, ProcessRunnable};
-use super::syscall::{handle_syscall, SyscallOutcome};
 
 // TODO: let threads finish + return values
 
@@ -66,66 +64,36 @@ impl Hart {
     pub unsafe fn handle_exe_kernel_thread_trap(&self, raw_trap_info: RawTrapInfo) -> ! {
         stop_hart_if_panicked();
         activate_kernel_interrupt_handler();
-        self.in_exe_kernel_trap_handler_and_switch(
-            raw_trap_info,
-            |trap_info, kernel_thread_ptr| {
-                let tf = (*kernel_thread_ptr).trapframe_ptr();
-                (*tf).pc = trap_info.sepc as usize;
-                (*tf).regs = *trap_info.regs;
 
-                match trap_info.cause {
-                    TrapCause::HandledDeviceInterrupt => {}
-                    TrapCause::HandledTickInterrupt => {
-                        return ExeKernelThreadTrapOutcome::YieldToScheduler;
-                    }
-                    TrapCause::Exception(exc) => {
-                        // TODO: handle exceptions in kernel and user code differently
-                        panic!(
-                            "kernel thread exception occurred: {:?}, pc: {:x}, stval: {:x}",
-                            exc, trap_info.sepc, trap_info.stval
-                        );
-                    }
-                }
+        let kernel_thread_trap_ctx = KernelThreadTrapCtx::enter(&self);
+        let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
+        let kernel_thread_ptr = kernel_thread_trap_ctx.get_kernel_thread();
 
-                ExeKernelThreadTrapOutcome::SwitchKernelThreadFirstTime
-            },
-        );
+        let tf = (*kernel_thread_ptr).trapframe_ptr();
+        (*tf).pc = trap_info.sepc as usize;
+        (*tf).regs = *trap_info.regs;
+
+        kernel_thread_trap_ctx.switch_to_scheduler(GuestTrapInfo {
+            cause: trap_info.cause,
+            stval: trap_info.stval,
+        });
     }
 
     pub unsafe fn handle_exe_user_trap(&self, raw_trap_info: RawTrapInfo) -> ! {
         stop_hart_if_panicked();
         activate_kernel_interrupt_handler();
-        self.in_exe_user_trap_handler_and_switch(raw_trap_info, |trap_info, proc| {
-            let tf = (*proc).trapframe_ptr();
-            (*tf).pc = trap_info.sepc as usize;
-            (*tf).regs = *trap_info.regs;
 
-            match trap_info.cause {
-                TrapCause::HandledDeviceInterrupt => {}
-                TrapCause::HandledTickInterrupt => {
-                    // TODO: decide if we want to give up CPU now
-                    return ExeUserTrapOutcome::YieldToScheduler;
-                }
-                TrapCause::Exception(exc) => match exc {
-                    s_csr::Exception::UserEnvCall => {
-                        // pc points at `ecall` instruction, but we want to return to the next instruction
-                        (*tf).pc += 4;
+        let user_process_trap_ctx = UserProcessKernelThreadTrapCtx::enter(self);
+        let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
+        let proc = user_process_trap_ctx.get_process_ptr();
 
-                        // TODO: interrupts on?
+        let tf = (*proc).trapframe_ptr();
+        (*tf).pc = trap_info.sepc as usize;
+        (*tf).regs = *trap_info.regs;
 
-                        match handle_syscall(proc) {
-                            SyscallOutcome::Proceed => {}
-                            SyscallOutcome::Exit(exit_code) => {
-                                return ExeUserTrapOutcome::ExitProcess(exit_code);
-                            }
-                        }
-                    }
-                    _ => {
-                        return ExeUserTrapOutcome::FaultProcess(exc);
-                    }
-                },
-            }
-            ExeUserTrapOutcome::SwitchToUser
+        user_process_trap_ctx.switch_to_scheduler(GuestTrapInfo {
+            cause: trap_info.cause,
+            stval: trap_info.stval,
         });
     }
 
@@ -139,58 +107,6 @@ impl Hart {
         let outcome = cb(trap_info);
         match outcome {
             KernelTrapOutcome::ResumeKernel(regs) => scheduler_trap_ctx.resume_kernel(regs),
-        }
-    }
-
-    unsafe fn in_exe_kernel_trap_handler_and_switch(
-        &self,
-        raw_trap_info: RawTrapInfo,
-        cb: impl FnOnce(TrapInfo, *mut KernelThreadRunnable) -> ExeKernelThreadTrapOutcome,
-    ) -> ! {
-        let kernel_thread_trap_ctx = KernelThreadTrapCtx::enter(&self);
-        let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
-        let outcome = cb(trap_info, kernel_thread_trap_ctx.get_kernel_thread());
-        match outcome {
-            ExeKernelThreadTrapOutcome::YieldToScheduler => {
-                kernel_thread_trap_ctx.switch_to_scheduler()
-            }
-            ExeKernelThreadTrapOutcome::SwitchKernelThreadFirstTime => {
-                kernel_thread_trap_ctx.switch_to_kernel_thread()
-            }
-        }
-    }
-
-    unsafe fn in_exe_user_trap_handler_and_switch(
-        &self,
-        raw_trap_info: RawTrapInfo,
-        cb: impl FnOnce(TrapInfo, *mut ProcessRunnable) -> ExeUserTrapOutcome,
-    ) -> ! {
-        let user_process_trap_ctx = UserProcessKernelThreadTrapCtx::enter(self);
-        let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
-        let outcome = cb(trap_info, user_process_trap_ctx.get_process_ptr());
-        match outcome {
-            ExeUserTrapOutcome::YieldToScheduler => {
-                user_process_trap_ctx.switch_to_scheduler(ProcessPollResult::Pending)
-            }
-            ExeUserTrapOutcome::ExitProcess(exit_code) => {
-                // TODO: clean up process memory
-                // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-                user_process_trap_ctx.switch_to_scheduler(ProcessPollResult::Completed(exit_code));
-                #[allow(unreachable_code)]
-                {
-                    unreachable!("zombie");
-                }
-            }
-            ExeUserTrapOutcome::FaultProcess(exception) => {
-                // TODO: clean up process memory
-                // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
-                user_process_trap_ctx.switch_to_scheduler(ProcessPollResult::Failed(exception));
-                #[allow(unreachable_code)]
-                {
-                    unreachable!("zombie");
-                }
-            }
-            ExeUserTrapOutcome::SwitchToUser => user_process_trap_ctx.switch_to_user(),
         }
     }
 
@@ -337,16 +253,10 @@ enum KernelTrapOutcome {
     ResumeKernel(*mut context_switch::CPURegisters),
 }
 
-enum ExeKernelThreadTrapOutcome {
-    YieldToScheduler,
-    SwitchKernelThreadFirstTime,
-}
-
-enum ExeUserTrapOutcome {
-    YieldToScheduler,
-    ExitProcess(usize /* exit code */),
-    FaultProcess(CPUException),
-    SwitchToUser,
+#[derive(Clone, Copy, Debug)]
+struct GuestTrapInfo {
+    cause: TrapCause,
+    stval: u64,
 }
 
 /// Kernel threads have their own context (callee-saved registers, sp, ra) + their own thread locals
@@ -430,6 +340,10 @@ impl<T: Sync> HartCell<T> {
     }
 }
 impl<T: Sync + Copy> HartCell<T> {
+    fn update(&self, f: impl FnOnce(T) -> T) {
+        self.inner.update(f);
+    }
+
     /// Returns a copy
     fn get(&self) -> T {
         self.inner.get()
@@ -456,12 +370,10 @@ impl HartExecutionState {
         }
     }
 
-    /// Resets current hart status and returns poll result.
-    /// Will panic if there was no current process that has set its poll result previously
-    fn pop_process(&self) -> ProcessPollResult {
+    fn pop_process(&self) -> GuestTrapInfo {
         let prev = self.current.replace(CurrentExecutionState::Scheduler);
         match prev {
-            CurrentExecutionState::Process(ExecutingProcess::PollDone(poll_result)) => poll_result,
+            CurrentExecutionState::Process(ExecutingProcess::Trapped(trap_info)) => trap_info,
             _ => panic!("No current yielded process, found: {:?}", prev),
         }
     }
@@ -473,11 +385,13 @@ impl HartExecutionState {
             )));
     }
 
-    fn set_poll_result(&self, poll_result: ProcessPollResult) {
-        self.current
-            .set(CurrentExecutionState::Process(ExecutingProcess::PollDone(
-                poll_result,
-            )));
+    fn set_process_trap(&self, trap_info: GuestTrapInfo) {
+        self.current.update(|curr| match curr {
+            CurrentExecutionState::Process(ExecutingProcess::Running(_)) => {
+                CurrentExecutionState::Process(ExecutingProcess::Trapped(trap_info))
+            }
+            _ => panic!("cannot set process trap info, no current running process"),
+        });
     }
 
     fn current_process_ptr(&self) -> Option<*mut ProcessRunnable> {
@@ -491,16 +405,21 @@ impl HartExecutionState {
             )));
     }
 
-    fn pop_kernel_thread(&self) {
+    fn set_kernel_thread_trap(&self, trap_info: GuestTrapInfo) {
+        self.current.update(|curr| match curr {
+            CurrentExecutionState::Kernel(ExecutingThread::Running(_)) => {
+                CurrentExecutionState::Kernel(ExecutingThread::Trapped(trap_info))
+            }
+            _ => panic!("cannot set kernel thread trap info, no current running kernel thread"),
+        });
+    }
+
+    fn pop_kernel_thread(&self) -> GuestTrapInfo {
         let prev = self.current.replace(CurrentExecutionState::Scheduler);
-        assert!(
-            matches!(
-                prev,
-                CurrentExecutionState::Kernel(ExecutingThread::Running(_))
-            ),
-            "expected running kernel thread, found: {:?}",
-            prev
-        );
+        match prev {
+            CurrentExecutionState::Kernel(ExecutingThread::Trapped(trap_info)) => trap_info,
+            _ => panic!("No current yielded kernel thread, found: {:?}", prev),
+        }
     }
 
     #[inline]
@@ -556,14 +475,14 @@ enum ExecutingProcess {
     /// a process is currently running on the hart
     // TODO: replace pointer to process with ref, maybe?
     Running(*mut ProcessRunnable),
-    /// a process is done running for the timeslice, and ProcessPollResult represents information about latest execution status of the process
-    /// (such as whether it needs to be scheduled again, wait on something, has exited, etc)
-    PollDone(ProcessPollResult),
+    /// a process was interrupted by a trap
+    Trapped(GuestTrapInfo),
 }
 
 #[derive(Clone, Copy, Debug)]
 enum ExecutingThread {
     Running(*mut KernelThreadRunnable),
+    Trapped(GuestTrapInfo),
 }
 
 // TODO: unify kernel thread & user process representation here under smth like "task" concept
@@ -658,19 +577,10 @@ impl<'a> KernelThreadTrapCtx<'a> {
             .expect("no current kernel thread")
     }
 
-    fn switch_to_scheduler(self) -> ! {
+    fn switch_to_scheduler(self, trap_info: GuestTrapInfo) -> ! {
         self.hart.execution_state.mark_interrupt_handler_exit();
         unsafe {
-            kernel_thread_trap::switch_to_scheduler_thread(self.hart);
-        }
-    }
-
-    fn switch_to_kernel_thread(self) -> ! {
-        self.hart.execution_state.mark_interrupt_handler_exit();
-        // FIXME: this could just be restore_kernel_registers_and_sret(&(*tf).regs as *const _);
-        // but is that wanted? doesn't seem to work for user processes, might as well do the same for consistency
-        unsafe {
-            kernel_thread_trap::switch_to_kernel_thread(self.hart);
+            kernel_thread_trap::switch_to_scheduler_thread(self.hart, trap_info);
         }
     }
 }
@@ -698,20 +608,12 @@ impl<'a> UserProcessKernelThreadTrapCtx<'a> {
             .expect("no current process")
     }
 
-    fn switch_to_scheduler(self, poll_result: ProcessPollResult) -> ! {
+    fn switch_to_scheduler(self, trap_info: GuestTrapInfo) -> ! {
         self.hart.execution_state.mark_interrupt_handler_exit();
         // TODO: clean up process memory on Completed or Failed
         // return to scheduler — not using yield_to_scheduler because we do not want the process to change status to runnable
         unsafe {
-            process_kernel_thread_trap::switch_to_main(self.hart, poll_result);
-        }
-    }
-
-    fn switch_to_user(self) -> ! {
-        self.hart.execution_state.mark_interrupt_handler_exit();
-        // FIXME: why can't this just be restore_kernel_registers_and_sret?
-        unsafe {
-            process_kernel_thread_trap::switch_to_user_mode(self.hart);
+            process_kernel_thread_trap::switch_to_main(self.hart, trap_info);
         }
     }
 }
@@ -726,8 +628,10 @@ impl<'a> Drop for UserProcessKernelThreadTrapCtx<'a> {
 mod scheduler_thread {
     use core::sync::atomic::{compiler_fence, Ordering};
 
+    use crate::exec::syscall::{handle_syscall, SyscallOutcome};
     use crate::memory::vm;
-    use crate::trap::{bare_interrupts_off, bare_interrupts_on};
+    use crate::riscv::s_csr;
+    use crate::trap::{bare_interrupts_off, bare_interrupts_on, TrapCause};
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::super::Hart;
@@ -753,11 +657,11 @@ mod scheduler_thread {
         }
 
         let exec_state = &hart.execution_state;
-        exec_state.put_process(process_ptr);
         // TODO: asid management
         vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
 
-        unsafe {
+        let poll_result = loop {
+            exec_state.put_process(process_ptr);
             let scheduler_thread_context =
                 exec_state.get_scheduler_kernel_thread_yield_context_ptr();
             let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
@@ -765,9 +669,38 @@ mod scheduler_thread {
             compiler_fence(Ordering::SeqCst);
             yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
             compiler_fence(Ordering::SeqCst);
-        }
 
-        let poll_result = exec_state.pop_process();
+            let trap_info = exec_state.pop_process();
+
+            match trap_info.cause {
+                TrapCause::HandledDeviceInterrupt => continue,
+                TrapCause::HandledTickInterrupt => {
+                    // TODO: decide if we want to give up CPU now
+                    break ProcessPollResult::Pending;
+                }
+                TrapCause::Exception(exc) => match exc {
+                    s_csr::Exception::UserEnvCall => {
+                        let tf = (*process_ptr).trapframe_ptr();
+
+                        // pc points at `ecall` instruction, but we want to return to the next instruction
+                        (*tf).pc += 4;
+
+                        // TODO: interrupts on?
+
+                        match handle_syscall(process_ptr) {
+                            SyscallOutcome::Proceed => {}
+                            SyscallOutcome::Exit(exit_code) => {
+                                break ProcessPollResult::Completed(exit_code);
+                            }
+                        }
+                    }
+                    _ => {
+                        break ProcessPollResult::Failed(exc);
+                    }
+                },
+            }
+        };
+
         vm::activate_kernel_page_table();
 
         bare_interrupts_on();
@@ -795,16 +728,33 @@ mod scheduler_thread {
         }
 
         let hart_exec = &hart.execution_state; // FIXME
-        hart_exec.put_kernel_thread(kernel_thread_ptr);
 
-        let scheduler_thread_context = hart_exec.get_scheduler_kernel_thread_yield_context_ptr();
-        let kernel_thread_context = hart_exec.get_current_kernel_thread_yield_context_ptr();
+        loop {
+            hart_exec.put_kernel_thread(kernel_thread_ptr);
+            let scheduler_thread_context =
+                hart_exec.get_scheduler_kernel_thread_yield_context_ptr();
+            let kernel_thread_context = hart_exec.get_current_kernel_thread_yield_context_ptr();
 
-        compiler_fence(Ordering::SeqCst);
-        yield_hart_to_kernel_thread(scheduler_thread_context, kernel_thread_context);
-        compiler_fence(Ordering::SeqCst);
+            compiler_fence(Ordering::SeqCst);
+            yield_hart_to_kernel_thread(scheduler_thread_context, kernel_thread_context);
+            compiler_fence(Ordering::SeqCst);
 
-        hart_exec.pop_kernel_thread();
+            let trap_info = hart_exec.pop_kernel_thread();
+            let sepc = (*(*kernel_thread_ptr).trapframe_ptr()).pc;
+
+            match trap_info.cause {
+                TrapCause::HandledDeviceInterrupt => continue,
+                TrapCause::HandledTickInterrupt => break,
+                TrapCause::Exception(exc) => {
+                    // TODO: handle exceptions in kernel and user code differently
+                    panic!(
+                        "kernel thread exception occurred: {:?}, pc: {:x}, stval: {:x}",
+                        exc, sepc, trap_info.stval
+                    );
+                }
+            }
+        }
+
         bare_interrupts_on();
     }
 }
@@ -834,17 +784,23 @@ mod kernel_thread_trap {
     use core::sync::atomic::{compiler_fence, Ordering};
 
     use crate::riscv::s_csr;
-    use crate::trap::{activate_kernel_thread_interrupt_handler, bare_interrupts_off};
+    use crate::trap::{
+        activate_kernel_thread_interrupt_handler, bare_interrupts_off, interrupts_enabled,
+    };
 
     use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
-    use super::{get_hart, Hart};
+    use super::{get_hart, GuestTrapInfo, Hart};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
-    pub(super) unsafe fn switch_to_scheduler_thread(hart: &Hart) -> ! {
+    pub(super) unsafe fn switch_to_scheduler_thread(hart: &Hart, trap_info: GuestTrapInfo) -> ! {
+        if interrupts_enabled() {
+            panic!("switch to scheduler interruptable");
+        }
+
         let exec_state = &hart.execution_state;
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
-        // no need to exec_state.pop_kernel_thread() — already in kernel thread
+        exec_state.set_kernel_thread_trap(trap_info);
 
         compiler_fence(Ordering::SeqCst);
         restore_kernel_thread(scheduler_thread_context);
@@ -897,10 +853,10 @@ mod process_kernel_thread_trap {
     use super::super::context_switch::{
         restore_kernel_thread, restore_user_registers_and_sret, Trapframe,
     };
-    use super::{get_hart, Hart, InterruptsStatus, ProcessPollResult};
+    use super::{get_hart, GuestTrapInfo, Hart, InterruptsStatus};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
-    pub(super) unsafe fn switch_to_main(hart: &Hart, poll_result: ProcessPollResult) -> ! {
+    pub(super) unsafe fn switch_to_main(hart: &Hart, trap_info: GuestTrapInfo) -> ! {
         if interrupts_enabled() {
             panic!("switch to main interruptable");
         }
@@ -925,7 +881,7 @@ mod process_kernel_thread_trap {
         let exec_state = &hart.execution_state;
         let scheduler_thread_context = exec_state.get_scheduler_kernel_thread_yield_context_ptr();
 
-        exec_state.set_poll_result(poll_result);
+        exec_state.set_process_trap(trap_info);
 
         compiler_fence(Ordering::SeqCst);
         // we're not saving `process_thread_context` because this will only be called from interrupt handler, and we don't want to save that

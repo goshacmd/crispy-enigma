@@ -169,6 +169,7 @@ fn make_raw_trap_info(regs: *mut CPURegisters) -> RawTrapInfo {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
 pub enum TrapCause {
     HandledTickInterrupt,
     HandledDeviceInterrupt,
