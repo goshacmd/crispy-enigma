@@ -15,6 +15,7 @@ mod console;
 mod device;
 mod disk;
 mod exec;
+mod irq;
 mod kernel;
 mod kernel_allocator;
 mod memory;

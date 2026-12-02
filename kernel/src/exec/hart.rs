@@ -3,12 +3,12 @@ use core::num::NonZeroUsize;
 use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 
 use crate::arch::get_hartid;
+use crate::irq::{uniformly_handle_device_and_clock_interrupts, TrapCause};
 use crate::memory::VirtualAddress;
 use crate::share::hart_local;
 use crate::trap::{
     activate_kernel_interrupt_handler, bare_interrupts_off, bare_interrupts_on, interrupts_enabled,
-    stop_hart_if_panicked, uniformly_handle_device_and_clock_interrupts, RawTrapInfo, TrapCause,
-    TrapInfo,
+    stop_hart_if_panicked, RawTrapInfo,
 };
 
 use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
@@ -233,10 +233,6 @@ impl InterruptsStatus {
             }
         }
     }
-}
-
-enum KernelTrapOutcome {
-    ResumeKernel(*mut context_switch::CPURegisters),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -619,9 +615,10 @@ mod scheduler_thread {
     use core::sync::atomic::{compiler_fence, Ordering};
 
     use crate::exec::syscall::{handle_syscall, SyscallOutcome};
+    use crate::irq::TrapCause;
     use crate::memory::vm;
     use crate::riscv::s_csr;
-    use crate::trap::{bare_interrupts_off, bare_interrupts_on, TrapCause};
+    use crate::trap::{bare_interrupts_off, bare_interrupts_on};
 
     use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::super::Hart;
