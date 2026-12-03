@@ -1,4 +1,6 @@
-use core::cell::OnceCell;
+use core::cell::UnsafeCell;
+use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::arch::get_hartid;
 use crate::platform::QemuVirtMachine::HARTS;
@@ -7,30 +9,62 @@ use crate::platform::QemuVirtMachine::HARTS;
 pub struct Global<T: Sync> {
     init_err_msg: &'static str,
     get_err_msg: &'static str,
-    inner: OnceCell<T>,
+    // conceptually: Atomic(Uninit | Initializing | Initialized)
+    // TODO: is there a better way to do this?
+    state: AtomicU8,
+    value: UnsafeCell<MaybeUninit<T>>,
 }
+
 impl<T: Sync> Global<T> {
+    const STATE_UNINIT: u8 = 0;
+    const STATE_INITIALIZING: u8 = 1;
+    const STATE_INITIALIZED: u8 = 2;
+
     pub const fn new(init_err_msg: &'static str, get_err_msg: &'static str) -> Self {
         Global {
             init_err_msg,
             get_err_msg,
-            inner: OnceCell::new(),
+            state: AtomicU8::new(Self::STATE_UNINIT),
+            value: UnsafeCell::new(MaybeUninit::uninit()),
         }
     }
 
     /// Panics if the global is already initialized
     pub fn init(&self, value: T) {
-        self.inner
-            .set(value)
-            .map_err(|_| ())
-            .expect(self.init_err_msg)
+        if self
+            .state
+            .compare_exchange(
+                Self::STATE_UNINIT,
+                Self::STATE_INITIALIZING,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            panic!("{}", self.init_err_msg)
+        }
+
+        unsafe {
+            (*self.value.get()).write(value);
+        }
+
+        self.state.store(Self::STATE_INITIALIZED, Ordering::Release);
+    }
+
+    pub fn try_get(&self) -> Option<&T> {
+        if self.state.load(Ordering::Acquire) == Self::STATE_INITIALIZED {
+            Some(unsafe { (*self.value.get()).assume_init_ref() })
+        } else {
+            None
+        }
     }
 
     /// Panics if the global is not initialized
     pub fn get(&self) -> &T {
-        self.inner.get().expect(self.get_err_msg)
+        self.try_get().expect(self.get_err_msg)
     }
 }
+// Drop impl not needed
 unsafe impl<T: Sync> Sync for Global<T> {}
 
 /// Values that are local to hart
