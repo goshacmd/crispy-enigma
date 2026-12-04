@@ -3,6 +3,7 @@ use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::arch::get_hartid;
+use crate::exec::InterruptPauseGuard;
 use crate::platform::QemuVirtMachine::HARTS;
 
 /// Global values that are initialized once and supposed to always be present
@@ -69,20 +70,27 @@ unsafe impl<T: Sync> Sync for Global<T> {}
 
 /// Values that are local to hart
 pub struct HartLocal<T> {
-    pub values: [T; HARTS], // only `pub` so that the macro will work
+    values: [T; HARTS],
 }
 impl<T> HartLocal<T> {
-    pub fn get(&self) -> &T {
+    pub const fn _new_from_macro(vals: [T; HARTS]) -> Self {
+        HartLocal { values: vals }
+    }
+
+    pub fn get<'a>(&'static self, _guard: &'a InterruptPauseGuard) -> &'a T {
+        &self.values[get_hartid() as usize]
+    }
+
+    pub unsafe fn get_unchecked(&self) -> &T {
         &self.values[get_hartid() as usize]
     }
 }
-unsafe impl<T> Sync for HartLocal<T> {}
+unsafe impl<T: Send> Sync for HartLocal<T> {}
 // TODO: make this more flexible wrt `HARTS`/repetition/dynamically queried number of harts
 macro_rules! hart_local {
     (static ref $N:ident : $T:ty = $e:expr;) => {
-        static $N: $crate::share::HartLocal<$T> = $crate::share::HartLocal {
-            values: [$e, $e, $e, $e],
-        };
+        static $N: $crate::share::HartLocal<$T> =
+            $crate::share::HartLocal::_new_from_macro([$e, $e, $e, $e]);
     };
 }
 pub(crate) use hart_local;

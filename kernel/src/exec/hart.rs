@@ -20,21 +20,22 @@ hart_local! {
     static ref HART: Hart = Hart::new();
 }
 
-pub fn get_hart() -> &'static Hart {
-    HART.get()
+fn get_hart<'a>(guard: &'a InterruptPauseGuard) -> &'a Hart {
+    HART.get(guard)
+}
+
+pub unsafe fn get_hart_unchecked() -> &'static Hart {
+    HART.get_unchecked()
 }
 
 #[repr(align(64))]
 pub struct Hart {
     execution_state: HartExecutionState,
-    // make hart struct non-send and non-sync
-    _phantom: core::marker::PhantomData<*const ()>,
 }
 impl Hart {
     pub(super) const fn new() -> Self {
         Hart {
             execution_state: HartExecutionState::new(),
-            _phantom: core::marker::PhantomData,
         }
     }
 
@@ -113,6 +114,16 @@ where
     ret
 }
 
+/// If possible, prefer `without_interrupts`.
+/// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
+/// Interrupts are actually unpaused when number of pauses and unpauses are equal.
+/// If interrupts were initially off, then they will stay off.
+/// `InterruptPauseGuard` ensures that the matching unpause will be performed
+#[must_use]
+pub fn pause_interrupts() -> InterruptPauseGuard {
+    InterruptPauseGuard::new()
+}
+
 /// Preempts interrupts until it's dropped.
 /// Aware of whether it was created in an interrupt handler or not so that the matching unpause is not performed if the pause was not actually performed
 /// (as is the case inside interrupt handlers - we don't want to accidentally enable interrupts while inside an interrupt handler)
@@ -122,11 +133,23 @@ pub struct InterruptPauseGuard {
 }
 // TODO: ideally should disallow automatic `Drop` so that unpause is always done manually
 impl InterruptPauseGuard {
-    fn new(hart: &Hart) -> Self {
+    fn new() -> Self {
+        let old_interrupts = bare_interrupts_off();
+
+        let hart = unsafe { get_hart_unchecked() };
         let created_while_in_interrupt_handler = hart.execution_state.is_in_interrupt_handler();
-        InterruptPauseGuard {
+        let guard = InterruptPauseGuard {
             created_while_in_interrupt_handler,
             _phantom: core::marker::PhantomData,
+        };
+
+        if guard.created_while_in_interrupt_handler {
+            return guard;
+        } else {
+            let interrupts_status_cell = hart.execution_state.get_interrupts_status();
+            let int_status = interrupts_status_cell.get();
+            interrupts_status_cell.set(int_status.pause(old_interrupts));
+            return guard;
         }
     }
 }
@@ -135,51 +158,22 @@ impl Drop for InterruptPauseGuard {
         if self.created_while_in_interrupt_handler {
             return;
         } else {
-            _unpause_interrupts(get_hart());
+            unsafe {
+                let hart = get_hart_unchecked();
+                if interrupts_enabled() {
+                    panic!("interrupts already enabled");
+                }
+
+                let interrupts_status_cell = hart.execution_state.get_interrupts_status();
+                let int_status = interrupts_status_cell.get();
+                let (next, should_reenable) = int_status.unpause();
+                interrupts_status_cell.set(next);
+
+                if should_reenable {
+                    bare_interrupts_on();
+                }
+            }
         }
-    }
-}
-
-/// If possible, prefer `without_interrupts`.
-/// Like `interrupts_off`, except it's supposed to be matched with `unpause_interrupts`.
-/// Interrupts are actually unpaused when number of pauses and unpauses are equal.
-/// If interrupts were initially off, then they will stay off.
-/// `InterruptPauseGuard` ensures that the matching unpause will be performed
-#[must_use]
-pub fn pause_interrupts() -> InterruptPauseGuard {
-    let hart = get_hart();
-    let guard = InterruptPauseGuard::new(hart);
-
-    if guard.created_while_in_interrupt_handler {
-        return guard;
-    } else {
-        _pause_interrupts(hart);
-        return guard;
-    }
-}
-
-fn _pause_interrupts(hart: &Hart) {
-    let old = interrupts_enabled();
-
-    bare_interrupts_off();
-
-    let interrupts_status_cell = hart.execution_state.get_interrupts_status();
-    let int_status = interrupts_status_cell.get();
-    interrupts_status_cell.set(int_status.pause(old));
-}
-
-fn _unpause_interrupts(hart: &Hart) {
-    if interrupts_enabled() {
-        panic!("interrupts already enabled");
-    }
-
-    let interrupts_status_cell = hart.execution_state.get_interrupts_status();
-    let int_status = interrupts_status_cell.get();
-    let (next, should_reenable) = int_status.unpause();
-    interrupts_status_cell.set(next);
-
-    if should_reenable {
-        bare_interrupts_on();
     }
 }
 
@@ -454,7 +448,7 @@ impl HartExecutionState {
         compiler_fence(Ordering::SeqCst);
     }
 }
-unsafe impl Sync for HartExecutionState {}
+unsafe impl Send for HartExecutionState {}
 
 #[derive(Clone, Copy, Debug)]
 enum ExecutingProcess {
@@ -747,18 +741,21 @@ mod scheduler_thread {
 }
 
 mod kernel_thread {
+    use crate::exec::pause_interrupts;
+
     use super::get_hart;
 
     pub(super) extern "C" fn thread_start() -> ! {
-        let thread_ptr = get_hart()
-            .execution_state
-            .current_kernel_thread_runnable()
-            .expect("no current kernel thread");
+        let entry_fn = {
+            let guard = pause_interrupts();
+            let thread_ptr = get_hart(&guard)
+                .execution_state
+                .current_kernel_thread_runnable()
+                .expect("no current kernel thread");
 
-        unsafe {
-            let entry_fn = (*thread_ptr).entry;
-            entry_fn();
-        }
+            unsafe { (*thread_ptr).entry }
+        };
+        entry_fn();
         #[allow(unreachable_code)]
         {
             panic!("kernel threads are not supposed to finish");
@@ -776,7 +773,7 @@ mod kernel_thread_trap {
     };
 
     use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
-    use super::{get_hart, GuestTrapInfo, Hart};
+    use super::{get_hart_unchecked, GuestTrapInfo, Hart};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
     pub(super) unsafe fn switch_to_scheduler_thread(hart: &Hart, trap_info: GuestTrapInfo) -> ! {
@@ -799,7 +796,7 @@ mod kernel_thread_trap {
     }
 
     pub(super) unsafe fn kernel_thread_trampoline() -> ! {
-        let hart = get_hart();
+        let hart = get_hart_unchecked();
         switch_to_kernel_thread(hart);
     }
 
@@ -840,7 +837,7 @@ mod process_kernel_thread_trap {
     };
 
     use super::super::context_switch::{restore_kernel_thread, restore_user_registers_and_sret};
-    use super::{get_hart, GuestTrapInfo, Hart, InterruptsStatus};
+    use super::{get_hart_unchecked, GuestTrapInfo, Hart, InterruptsStatus};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
     pub(super) unsafe fn switch_to_main(hart: &Hart, trap_info: GuestTrapInfo) -> ! {
@@ -882,7 +879,7 @@ mod process_kernel_thread_trap {
     }
 
     pub(super) unsafe fn user_trampoline() -> ! {
-        let hart = get_hart();
+        let hart = get_hart_unchecked();
         switch_to_user_mode(hart);
     }
 

@@ -6,7 +6,7 @@ use crate::arch::get_hartid;
 use crate::exec::context_switch::{
     restore_kernel_gp, switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
 };
-use crate::exec::get_hart;
+use crate::exec::get_hart_unchecked;
 use crate::panic::has_panicked;
 use crate::riscv::{
     m_csr::{TrapMode, Tvec},
@@ -24,7 +24,9 @@ pub fn init_hart() {
         crate::platform::QemuVirtMachine::interrupt_stack_for_hart(hartid).top;
     setup_interrupt_stack(hart_trap_stack, hartid as usize);
 
-    bare_interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
+    unsafe {
+        bare_interrupts_on(); // FIXME: rm from here? should probably be enabled smarter, like in xv6, in e.g. scheduler and stuff
+    }
 }
 
 pub fn activate_kernel_interrupt_handler() {
@@ -69,13 +71,13 @@ pub fn interrupts_enabled() -> bool {
 
 #[inline]
 /// Enables device interrupts
-pub fn bare_interrupts_on() {
-    s_csr::set_sstatus(s_csr::sstatus().set_sie(true));
+pub unsafe fn bare_interrupts_on() -> bool {
+    s_csr::enable_sstatus_sie()
 }
 #[inline]
 /// Disables device interrupts
-pub fn bare_interrupts_off() {
-    s_csr::set_sstatus(s_csr::sstatus().set_sie(false));
+pub fn bare_interrupts_off() -> bool {
+    s_csr::disable_sstatus_sie()
 }
 
 // call from harts other than the one that panicked
@@ -125,21 +127,21 @@ fn make_raw_trap_info(regs: *mut CPURegisters) -> RawTrapInfo {
 unsafe extern "C" fn host_scheduler_trap_handler(regs: *mut CPURegisters) -> ! {
     let raw_trap_info = make_raw_trap_info(regs);
 
-    get_hart().handle_kernel_trap(raw_trap_info);
+    get_hart_unchecked().handle_kernel_trap(raw_trap_info);
 }
 
 #[no_mangle]
 unsafe extern "C" fn guest_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
     let raw_trap_info = make_raw_trap_info(regs);
 
-    get_hart().handle_exe_kernel_thread_trap(raw_trap_info);
+    get_hart_unchecked().handle_exe_kernel_thread_trap(raw_trap_info);
 }
 
 #[no_mangle]
 unsafe extern "C" fn guest_user_trap_handler(regs: *mut CPURegisters) -> ! {
     let raw_trap_info = make_raw_trap_info(regs);
 
-    get_hart().handle_exe_user_trap(raw_trap_info);
+    get_hart_unchecked().handle_exe_user_trap(raw_trap_info);
 }
 
 // TODO: use hart interrupt stacks in trap handlers

@@ -80,6 +80,24 @@ pub fn set_sstatus(sstatus: Sstatus) {
     }
 }
 
+#[inline]
+pub unsafe fn enable_sstatus_sie() -> bool {
+    let old: u64;
+    unsafe {
+        asm!("csrrsi {old}, sstatus, 2", old = out(reg) old);
+    }
+    (Sstatus { bits: old }).sie()
+}
+
+#[inline]
+pub fn disable_sstatus_sie() -> bool {
+    let old: u64;
+    unsafe {
+        asm!("csrrci {old}, sstatus, 2", old = out(reg) old);
+    }
+    (Sstatus { bits: old }).sie()
+}
+
 /// supervisor trap vector
 #[inline]
 pub fn stvec() -> Tvec {
