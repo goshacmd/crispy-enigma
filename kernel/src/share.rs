@@ -89,8 +89,9 @@ unsafe impl<T: Send> Sync for HartLocal<T> {}
 // TODO: make this more flexible wrt `HARTS`/repetition/dynamically queried number of harts
 macro_rules! hart_local {
     (static ref $N:ident : $T:ty = $e:expr;) => {
-        static $N: $crate::share::HartLocal<$T> =
-            $crate::share::HartLocal::_new_from_macro([$e, $e, $e, $e]);
+        static $N: $crate::share::HartLocal<$T> = $crate::share::HartLocal::_new_from_macro(
+            [const { $e }; crate::platform::QemuVirtMachine::HARTS],
+        );
     };
 }
 pub(crate) use hart_local;
