@@ -62,7 +62,7 @@ fn read_char() -> ReadChar {
 }
 
 pub async fn console_echo_task() {
-    let uart = crate::kernel::get_uart();
+    let uart = crate::kernel::try_get_uart().unwrap();
     loop {
         let ch = read_char().await;
         match ch {

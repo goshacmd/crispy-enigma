@@ -132,6 +132,9 @@ impl VirtIOBlk {
         }
     }
 }
+// SAFETY: VirtIOBlk represent exclusive ownership over a Virt IO block device
+// assuming no other instance is constructed with the same MMIO address
+unsafe impl Send for VirtIOBlk {}
 
 pub enum ReadResponseErr {
     NotReady(ReadResultToken),

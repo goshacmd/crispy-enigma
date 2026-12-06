@@ -43,13 +43,8 @@ impl<T> Spinlock<T> {
     fn _release(&self) {
         self.raw_lock.release();
     }
-
-    // TODO: a better approach for this? anyway, meant to only be used in e.g. panic handlers
-    pub fn _dangerous_get(&self) -> &mut T {
-        unsafe { &mut *self.inner_data.get() }
-    }
 }
-unsafe impl<T> Sync for Spinlock<T> {}
+unsafe impl<T: Send> Sync for Spinlock<T> {}
 
 pub struct SpinlockGuard<'a, T> {
     lock: &'a Spinlock<T>,
@@ -162,7 +157,9 @@ impl RawSpinlock {
         }
 
         let hartid = get_hartid();
-        while self.locked_by_hart.compare_exchange_none_to(hartid) == Err(()) {}
+        while self.locked_by_hart.compare_exchange_none_to(hartid) == Err(()) {
+            core::hint::spin_loop();
+        }
     }
 
     pub fn release(&self) {

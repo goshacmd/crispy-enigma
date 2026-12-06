@@ -320,6 +320,7 @@ impl Drop for ProcessAddressSpace {
         phys::free(self.address_space.root_physical_page());
     }
 }
+unsafe impl Send for ProcessAddressSpace {}
 
 /// Represents a segment of process address space
 // TODO: use Range type instead of start vpn+length

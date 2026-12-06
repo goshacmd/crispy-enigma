@@ -1,29 +1,16 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::device::uart::Uart;
+use crate::kernel::try_get_uart;
 use crate::trap::bare_interrupts_off;
 
-/// print! that does not wait for console deadlock. meant to be used in exceptional situations only
-#[macro_export]
-macro_rules! dangerous_print
-{
-	($($args:tt)+) => ({
-			use core::fmt::Write;
-			let _ = write!($crate::console::get()._dangerous_get(), $($args)+);
-	});
-}
-/// println! that does not wait for console deadlock. meant to be used in exceptional situations only
-#[macro_export]
-macro_rules! dangerous_println
-{
-	() => ({
-		dangerous_print!("\n")
-	});
-	($fmt:expr) => ({
-		dangerous_print!(concat!($fmt, "\n"))
-	});
-	($fmt:expr, $($args:tt)+) => ({
-		dangerous_print!(concat!($fmt, "\n"), $($args)+)
-	});
+struct PanicWriter(&'static Uart);
+
+impl core::fmt::Write for PanicWriter {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.0.puts_sync(s);
+        Ok(())
+    }
 }
 
 static HAS_PANICKED: AtomicBool = AtomicBool::new(false);
@@ -40,10 +27,10 @@ pub fn has_panicked() -> bool {
 fn panic_handler(panic_info: &core::panic::PanicInfo) -> ! {
     bare_interrupts_off();
     HAS_PANICKED.store(true, Ordering::SeqCst);
-    // TODO: make sure this does not wait for console lock to avoid deadlock
-    dangerous_println!("kernel panic: {}", panic_info);
-    // TODO: halt other harts, too
-    // TODO: handle absence of console somehow
+    if let Some(uart) = try_get_uart() {
+        use core::fmt::Write;
+        let _ = writeln!(PanicWriter(uart), "kernel panic: {}", panic_info);
+    }
 
     loop {}
 }

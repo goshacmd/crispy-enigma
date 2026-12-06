@@ -88,6 +88,8 @@ impl LinkedListAllocator {
             .push(chunk.as_mut_ptr(), aligned_layout.size());
     }
 }
+// SAFETY: LinkedListAllocator represents exclusive ownership over its memory segment
+unsafe impl Send for LinkedListAllocator {}
 
 unsafe impl GlobalAlloc for LockedHeapAllocator<LinkedListAllocator> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

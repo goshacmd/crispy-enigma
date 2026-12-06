@@ -38,13 +38,15 @@ use crate::trap;
 static UART_SINGLETON: Global<Uart> =
     Global::new("uart already initialized", "uart not initialized");
 
-pub fn get_uart() -> &'static Uart {
-    UART_SINGLETON.get()
+pub fn try_get_uart() -> Option<&'static Uart> {
+    UART_SINGLETON.try_get()
 }
 
 // TODO: handle similarly to disk interrupts (queue, stream, async task, all that)
 pub fn handle_uart0_interrupt() {
-    get_uart().handle_interrupt();
+    if let Some(uart) = try_get_uart() {
+        uart.handle_interrupt();
+    }
     console::reactor();
 }
 // FIXME: interrupt handlers should be lock free to avoid deadlock
@@ -83,7 +85,7 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     let uart = Uart::init(QemuVirtMachine::UART0);
     UART_SINGLETON.init(uart);
 
-    console::init(get_uart());
+    console::init(try_get_uart().unwrap());
 
     println!("kernel is booting, hart {}", hartid);
     println!("  UART initialized");
