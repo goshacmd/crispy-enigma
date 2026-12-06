@@ -188,8 +188,7 @@ impl KernelAddressSpace {
             .expect("vm: could not map rest of physical memory region for the kernel");
 
         // - device tree
-        let (fdt_ptr, fdt_size) = get_fdt_addr_and_sizd();
-        let fdt_start_addr = PhysicalAddress::new(fdt_ptr as usize);
+        let (fdt_start_addr, fdt_size) = get_fdt_addr_and_sizd();
         let fdt_pages = divide_and_round_up(fdt_size, PAGE_SIZE);
         address_space
             .map_many_pages(

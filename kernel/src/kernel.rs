@@ -66,17 +66,16 @@ fn wait_for_main_hart_init_signal() {
 }
 
 // TODO: move into `platform` module or a new/separate `device_tree` module or smth
-static mut FDT: Option<(*const u8, Fdt<'static>)> = None;
-fn set_fdt(fdt_ptr: *const u8, fdt: Fdt<'static>) {
-    unsafe {
-        FDT = Some((fdt_ptr, fdt));
-    }
+static FDT: Global<(memory::PhysicalAddress, Fdt<'static>)> =
+    Global::new("fdt already initialized", "fdt not yet initialized");
+fn set_fdt(fdt_addr: memory::PhysicalAddress, fdt: Fdt<'static>) {
+    FDT.init((fdt_addr, fdt));
 }
 pub fn get_fdt() -> &'static Fdt<'static> {
-    unsafe { &FDT.as_ref().unwrap().1 }
+    &FDT.get().1
 }
-pub fn get_fdt_addr_and_sizd() -> (*const u8, usize) {
-    let addr = unsafe { FDT.as_ref().unwrap().0 };
+pub fn get_fdt_addr_and_sizd() -> (memory::PhysicalAddress, usize) {
+    let addr = FDT.get().0;
     let size = get_fdt().total_size();
     (addr, size)
 }
@@ -91,7 +90,11 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     println!("  UART initialized");
 
     // TODO: refactor fdt interfacing; also save the fdt for later use
-    set_fdt(fdt_ptr, unsafe { fdt::Fdt::from_ptr(fdt_ptr) }.unwrap());
+    let fdt_phys_addr = memory::PhysicalAddress::new(fdt_ptr as usize);
+    set_fdt(
+        fdt_phys_addr,
+        unsafe { fdt::Fdt::from_ptr(fdt_ptr) }.unwrap(),
+    );
     let fdt = get_fdt();
     let cpu_count = fdt.cpus().count();
     let mem_size = crate::platform::QemuVirtMachine::ram_size();

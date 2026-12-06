@@ -1,6 +1,7 @@
 //! Machine-mode entry point
 
 use core::arch::{asm, global_asm};
+use core::cell::UnsafeCell;
 
 use crate::riscv::{
     m_csr::{self, TrapMode, Tvec},
@@ -116,8 +117,19 @@ extern "C" fn _machine_start(_hartid: u64, fdt: *const u8) -> ! {
 pub const TICKS_PER_SEC: usize = 10;
 
 /// Scratch area 5 slots per hart for machine timer interrupts
-static mut TIMER_SCRATCH: [[u64; 5]; QemuVirtMachine::HARTS] =
-    [[0, 0, 0, 0, 0]; QemuVirtMachine::HARTS];
+
+struct TimerScratch([UnsafeCell<[u64; 5]>; QemuVirtMachine::HARTS]);
+impl TimerScratch {
+    const fn empty() -> Self {
+        TimerScratch([const { UnsafeCell::new([0, 0, 0, 0, 0]) }; QemuVirtMachine::HARTS])
+    }
+
+    unsafe fn get_unchecked(&self) -> &UnsafeCell<[u64; 5]> {
+        &self.0[m_csr::mhartid() as usize]
+    }
+}
+unsafe impl Sync for TimerScratch {}
+static TIMER_SCRATCH: TimerScratch = TimerScratch::empty();
 
 /// Asks the CPU to send timer interrupts, each hart should perform this.
 /// On RISC-V, they can only be set up in machine mode, and they arrive in machine mode.
@@ -133,7 +145,7 @@ fn set_up_timer_interrupts() {
         // [0..2] - space for handler to save registers
         // [3] - address of CLINT MTIMECMP register
         // [4] - interval between interrupts (in cycles)
-        let scratch = &mut TIMER_SCRATCH[hartid as usize];
+        let scratch = TIMER_SCRATCH.get_unchecked().as_mut_unchecked();
         scratch[3] = clint_mtimecmp_register_addr(hartid).as_u64();
         scratch[4] = INTERVAL_CYCLES;
         m_csr::set_mscratch(scratch as *mut [u64; 5] as u64);

@@ -54,7 +54,6 @@ pub fn handle_virtio0_interrupt() {
 
 pub fn init_disk(virtio_blk: VirtIOBlk) {
     VIRTIO_BLK_SINGLETON.init(Spinlock::new(virtio_blk, "virtio blk device"));
-    init_request_wakers();
 }
 
 const DISK_RESPONSE_QUEUE_SIZE: usize = 100;
@@ -170,25 +169,14 @@ pub fn read_block(
 // Keeps request wakers in a ring buffer
 // No synchronization is used based on the assumption that buffer size will be enough to prevent concurrent writes to the same slot
 // Ideally, a task id mask based waker that wakes all pending requests would be desires to reduce memory footprint (see https://github.com/cbiffle/lilos/blob/main/os/src/exec.rs)
-const REQUEST_WAKER_RING_SIZE: usize = 20; // FIXME: larger size is desired but fails allocation on the stack in `init_request_wakers`
-static mut REQUEST_WAKERS: MaybeUninit<[AtomicWaker; REQUEST_WAKER_RING_SIZE]> =
-    MaybeUninit::uninit();
-fn init_request_wakers() {
-    unsafe {
-        REQUEST_WAKERS.write(core::array::from_fn(|_| AtomicWaker::new()));
-    }
-}
+const REQUEST_WAKER_RING_SIZE: usize = 20; // FIXME: larger size is desired
+static REQUEST_WAKERS: [AtomicWaker; REQUEST_WAKER_RING_SIZE] =
+    [const { AtomicWaker::new() }; REQUEST_WAKER_RING_SIZE];
 fn add_waker_for_request(req_id: RequestId, waker: &Waker) {
-    unsafe {
-        let wakers = REQUEST_WAKERS.assume_init_mut();
-        wakers[req_id.0 as usize % REQUEST_WAKER_RING_SIZE].register(waker);
-    }
+    REQUEST_WAKERS[req_id.0 as usize % REQUEST_WAKER_RING_SIZE].register(waker);
 }
 fn pop_waker_for_request(req_id: RequestId) -> Option<Waker> {
-    unsafe {
-        let wakers = REQUEST_WAKERS.assume_init_mut();
-        wakers[req_id.0 as usize % REQUEST_WAKER_RING_SIZE].take()
-    }
+    REQUEST_WAKERS[req_id.0 as usize % REQUEST_WAKER_RING_SIZE].take()
 }
 
 struct ReadBlockFuture {
