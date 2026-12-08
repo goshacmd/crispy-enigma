@@ -81,8 +81,10 @@ pub fn get_fdt_addr_and_sizd() -> (memory::PhysicalAddress, usize) {
 }
 
 fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
-    let uart = Uart::init(QemuVirtMachine::UART0);
-    UART_SINGLETON.init(uart);
+    unsafe {
+        let uart = Uart::init(QemuVirtMachine::UART0);
+        UART_SINGLETON.init(uart);
+    }
 
     console::init(try_get_uart().unwrap());
 
@@ -132,12 +134,14 @@ fn boot_hart_init(hartid: u8, fdt_ptr: *const u8) {
     plic::init_hart();
     println!("  PLIC initialized");
 
-    let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
-    println!(
-        "  block device initialized (capacity = {} kb)",
-        virtio_blk.capacity_kb()
-    );
-    disk::init_disk(virtio_blk);
+    unsafe {
+        let virtio_blk = VirtIOBlk::init(QemuVirtMachine::VIRTIO0).unwrap();
+        println!(
+            "  block device initialized (capacity = {} kb)",
+            virtio_blk.capacity_kb()
+        );
+        disk::init_disk(virtio_blk);
+    }
 
     exec::init_scheduler();
     println!("  process scheduler initialized");

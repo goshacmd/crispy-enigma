@@ -16,7 +16,8 @@ use crate::bitset::BitSet;
 use crate::memory::{phys, PhysicalAddress};
 
 use super::mmio::{
-    map_field, MmioPtr, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable, WriteOnly,
+    map_field, Mmio, MmioMut, MmioValue, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable,
+    WriteOnly,
 };
 
 // TODO: write support
@@ -62,8 +63,9 @@ pub struct VirtIOBlk {
     capacity_kb: u64,
 }
 impl VirtIOBlk {
-    pub fn init(base_addr: PhysicalAddress) -> Result<Self, DeviceInitError> {
-        let mut transport = VirtIOBlkMMIOTransport::new(MmioPtr::new(base_addr))
+    /// SAFETY: address must point to a valid mapped Virt IO block device
+    pub unsafe fn init(base_addr: PhysicalAddress) -> Result<Self, DeviceInitError> {
+        let mut transport = VirtIOBlkMMIOTransport::new(Mmio::new(base_addr))
             .map_err(|err| DeviceInitError::Discovery(err))?;
 
         let mut disable_features = BlockFeatures::empty();
@@ -405,10 +407,10 @@ fn u64_to_low_high(num: u64) -> (u32, u32) {
 }
 
 struct VirtIOBlkMMIOTransport {
-    header: MmioPtr<VirtIOHeader>,
+    header: Mmio<VirtIOHeader>,
 }
 impl VirtIOBlkMMIOTransport {
-    fn new(header: MmioPtr<VirtIOHeader>) -> Result<Self, DeviceDiscoveryError> {
+    fn new(mut header: Mmio<VirtIOHeader>) -> Result<Self, DeviceDiscoveryError> {
         if map_field!(header.magic).read() != VIRTIO_MAGIC {
             return Err(DeviceDiscoveryError::MagicMismatch);
         }
@@ -431,7 +433,7 @@ impl VirtIOBlkMMIOTransport {
     #[inline]
     /// Returns Err() if feature negotiation failed
     fn begin_init(&mut self, disable_features: BlockFeatures) -> Result<(), ()> {
-        let header = self.header;
+        let header = &mut self.header;
 
         let mut status_reg = map_field!(header.status);
 
@@ -450,6 +452,8 @@ impl VirtIOBlkMMIOTransport {
         features.disable(disable_features);
         map_field!(header.driver_features).write(features);
 
+        let mut status_reg = map_field!(header.status);
+
         // tell the device that feature negotiation is complete
         status.set(DeviceStatusBit::FeaturesOk, true);
         status_reg.write(status);
@@ -466,7 +470,7 @@ impl VirtIOBlkMMIOTransport {
 
     #[inline]
     fn finish_init(&mut self) {
-        let header = self.header;
+        let header = &mut self.header;
 
         let mut status_reg = map_field!(header.status);
         let mut status = status_reg.read();
@@ -476,26 +480,26 @@ impl VirtIOBlkMMIOTransport {
 
     #[inline]
     fn select_queue(&mut self) {
-        let header = self.header;
+        let header = &mut self.header;
         // only one queue (#0) for blk device
         map_field!(header.queue_sel).write(0);
     }
 
     #[inline]
     fn is_queue_ready(&mut self) -> bool {
-        let header = self.header;
+        let header = &mut self.header;
         map_field!(header.queue_ready).read() != 0
     }
 
     #[inline]
     fn get_queue_num_max(&mut self) -> u32 {
-        let header = self.header;
+        let header = &mut self.header;
         map_field!(header.queue_num_max).read()
     }
 
     #[inline]
     fn setup_queue(&mut self, size: u32, desc_addr: u64, avail_addr: u64, used_addr: u64) {
-        let header = self.header;
+        let header = &mut self.header;
 
         let (desc_low, desc_high) = u64_to_low_high(desc_addr);
         let (avail_low, avail_high) = u64_to_low_high(avail_addr);
@@ -514,26 +518,26 @@ impl VirtIOBlkMMIOTransport {
 
     #[inline]
     fn notify(&mut self) {
-        let header = self.header;
+        let header = &mut self.header;
         map_field!(header.queue_notify).write(0);
     }
 
     #[inline]
     fn ack_interrupt(&mut self) {
-        let header = self.header;
+        let header = &mut self.header;
         let interrupt_status = map_field!(header.interrupt_status).read();
         map_field!(header.interrupt_ack).write(interrupt_status);
     }
 
     #[inline]
-    fn config(&mut self) -> MmioPtr<BlkConfig> {
-        let header = self.header;
+    fn config<'a>(&'a mut self) -> MmioMut<'a, BlkConfig> {
+        let header = &mut self.header;
         map_field!(header.config)
     }
 
     #[inline]
     fn capacity_kb(&mut self) -> u64 {
-        let config = self.config();
+        let config = &mut self.config();
         let capacity_sectors = map_field!(config.capacity).read() as u64;
         capacity_sectors * (SECTOR_SIZE as u64) / 1024
     }
@@ -648,6 +652,7 @@ impl BitSet for DeviceStatus {
         &mut self.0
     }
 }
+unsafe impl MmioValue for DeviceStatus {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum FeatureBit {
@@ -715,6 +720,7 @@ impl BitSet for BlockFeatures {
         &mut self.0
     }
 }
+unsafe impl MmioValue for BlockFeatures {}
 
 #[repr(C)]
 struct BlkRequest {

@@ -35,7 +35,8 @@ pub struct Uart {
 
 impl Uart {
     /// UART is memory-mapped, accepts base address of UART device in memory
-    pub fn init(base_address: PhysicalAddress) -> Uart {
+    /// SAFETY: address must point to a valid mapped UART device
+    pub unsafe fn init(base_address: PhysicalAddress) -> Uart {
         let uart = Uart {
             base_address,
             char_queue: SegQueue::new(),

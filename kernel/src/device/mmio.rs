@@ -3,10 +3,10 @@ use core::marker::PhantomData;
 use crate::memory::PhysicalAddress;
 use crate::platform::QemuVirtMachine::resolve_mmio_addr;
 
-/// Allows to get `MmioPtr<S>` from `MmioPtr<T>` using `t.s` syntax
+/// Allows to get `MmioMut<S>` from `Mmio<T>` or `MmioMut<'_, T>` using `t.s` syntax
 macro_rules! map_field {
     ($vol:ident.$place:ident) => {{
-        $vol.map(|ptr| unsafe { core::ptr::addr_of_mut!((*ptr).$place) })
+        unsafe { $vol.__map_mut_from_macro(|ptr| core::ptr::addr_of_mut!((*ptr).$place)) }
     }};
 }
 
@@ -14,68 +14,125 @@ pub(crate) use map_field;
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct ReadOnly<T: Copy>(T);
+pub struct ReadOnly<T: MmioValue>(T);
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct WriteOnly<T: Copy>(T);
+pub struct WriteOnly<T: MmioValue>(T);
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct ReadWrite<T: Copy>(T);
+pub struct ReadWrite<T: MmioValue>(T);
 
 pub trait VolatileReadable<T> {
-    fn read(&self) -> T;
+    fn read(&mut self) -> T;
 }
 
 pub trait VolatileWritable<T> {
     fn write(&mut self, val: T);
 }
 
-pub struct MmioPtr<T>(PhysicalAddress, PhantomData<*mut T>);
-impl<T> MmioPtr<T> {
-    pub fn new(addr: PhysicalAddress) -> Self {
-        MmioPtr(addr, PhantomData)
+pub unsafe trait MmioValue: Copy {}
+unsafe impl MmioValue for u8 {}
+unsafe impl MmioValue for u16 {}
+unsafe impl MmioValue for u32 {}
+unsafe impl MmioValue for u64 {}
+
+pub struct Mmio<T> {
+    addr: PhysicalAddress,
+    _phantom: PhantomData<*mut T>,
+}
+impl<T> Mmio<T> {
+    /// SAFETY: address must be properly aligned, point to valid mapped device, and exclusively used by this instance
+    pub unsafe fn new(addr: PhysicalAddress) -> Self {
+        assert!(addr.is_aligned(core::mem::align_of::<T>()));
+        Mmio {
+            addr,
+            _phantom: PhantomData,
+        }
     }
 
-    pub fn map<F, R>(&self, f: F) -> MmioPtr<R>
+    pub unsafe fn __map_mut_from_macro<F, R>(&mut self, f: F) -> MmioMut<'_, R>
     where
         F: Fn(*mut T) -> *mut R,
     {
-        let mapped_ptr = f(self.0.as_byte_ptr_mut().cast::<T>());
-        MmioPtr(PhysicalAddress::new(mapped_ptr as usize), PhantomData)
+        let mapped_ptr = f(self.addr.as_byte_ptr_mut().cast::<T>());
+        MmioMut::new(PhysicalAddress::new(mapped_ptr as usize))
     }
 
-    fn as_ptr(&self) -> *mut T {
-        resolve_mmio_addr(self.0).as_byte_ptr_mut().cast::<T>()
-    }
-}
-impl<T> Copy for MmioPtr<T> {}
-impl<T> Clone for MmioPtr<T> {
-    fn clone(&self) -> Self {
-        MmioPtr(self.0, PhantomData)
+    fn as_ptr(&mut self) -> *mut T {
+        resolve_mmio_addr(self.addr).as_byte_ptr_mut().cast::<T>()
     }
 }
 
-impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadOnly<T>> {
-    fn read(&self) -> T {
+impl<T: MmioValue> VolatileReadable<T> for Mmio<ReadOnly<T>> {
+    fn read(&mut self) -> T {
         unsafe { self.as_ptr().cast::<T>().read_volatile() }
     }
 }
 
-impl<T: Copy> VolatileWritable<T> for MmioPtr<WriteOnly<T>> {
+impl<T: MmioValue> VolatileWritable<T> for Mmio<WriteOnly<T>> {
     fn write(&mut self, val: T) {
         unsafe { self.as_ptr().cast::<T>().write_volatile(val) }
     }
 }
 
-impl<T: Copy> VolatileReadable<T> for MmioPtr<ReadWrite<T>> {
-    fn read(&self) -> T {
+impl<T: MmioValue> VolatileReadable<T> for Mmio<ReadWrite<T>> {
+    fn read(&mut self) -> T {
         unsafe { self.as_ptr().cast::<T>().read_volatile() }
     }
 }
 
-impl<T: Copy> VolatileWritable<T> for MmioPtr<ReadWrite<T>> {
+impl<T: MmioValue> VolatileWritable<T> for Mmio<ReadWrite<T>> {
+    fn write(&mut self, val: T) {
+        unsafe { self.as_ptr().cast::<T>().write_volatile(val) }
+    }
+}
+
+pub struct MmioMut<'a, T> {
+    addr: PhysicalAddress,
+    _phantom: PhantomData<&'a mut T>,
+}
+impl<'a, T> MmioMut<'a, T> {
+    fn new(addr: PhysicalAddress) -> Self {
+        MmioMut {
+            addr,
+            _phantom: PhantomData,
+        }
+    }
+
+    pub unsafe fn __map_mut_from_macro<F, R>(&mut self, f: F) -> MmioMut<'_, R>
+    where
+        F: Fn(*mut T) -> *mut R,
+    {
+        let mapped_ptr = f(self.addr.as_byte_ptr_mut().cast::<T>());
+        MmioMut::new(PhysicalAddress::new(mapped_ptr as usize))
+    }
+
+    fn as_ptr(&mut self) -> *mut T {
+        resolve_mmio_addr(self.addr).as_byte_ptr_mut().cast::<T>()
+    }
+}
+
+impl<'a, T: MmioValue> VolatileReadable<T> for MmioMut<'a, ReadOnly<T>> {
+    fn read(&mut self) -> T {
+        unsafe { self.as_ptr().cast::<T>().read_volatile() }
+    }
+}
+
+impl<'a, T: MmioValue> VolatileWritable<T> for MmioMut<'a, WriteOnly<T>> {
+    fn write(&mut self, val: T) {
+        unsafe { self.as_ptr().cast::<T>().write_volatile(val) }
+    }
+}
+
+impl<'a, T: MmioValue> VolatileReadable<T> for MmioMut<'a, ReadWrite<T>> {
+    fn read(&mut self) -> T {
+        unsafe { self.as_ptr().cast::<T>().read_volatile() }
+    }
+}
+
+impl<'a, T: MmioValue> VolatileWritable<T> for MmioMut<'a, ReadWrite<T>> {
     fn write(&mut self, val: T) {
         unsafe { self.as_ptr().cast::<T>().write_volatile(val) }
     }
