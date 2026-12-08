@@ -3,6 +3,8 @@ QEMU_BLK_DEVICE_OPTS = -global virtio-mmio.force-legacy=false -drive file=disk.i
 CPUS = 4
 RAM = 256M
 
+LLVM_BIN = $(shell rustc --print sysroot)/lib/rustlib/$(shell rustc -vV | awk '/host:/ {print $$2}')/bin
+
 run_built:
 	qemu-system-riscv64 -monitor stdio -machine virt -cpu rv64 -smp $(CPUS) -m $(RAM) $(QEMU_BLK_DEVICE_OPTS) -bios none -kernel $(KERNEL_DEBUG_BIN)
 # --trace "virtio_*"
@@ -22,7 +24,12 @@ run_console:
 # runner = "qemu-system-riscv64 -machine virt -cpu rv64 -smp 4 -m 128M -drive if=none,format=raw,file=hdd.dsk,id=foo -device virtio-blk-device,scsi=off,drive=foo -nographic -serial mon:stdio -bios none -device virtio-rng-device -device virtio-gpu-device -device virtio-net-device -device virtio-tablet-device -device virtio-keyboard-device -kernel "
 
 disasm:
-	llvm-objdump --demangle --disassemble-all target/riscv64gc-unknown-none-elf/debug/kernel
+	$(LLVM_BIN)/llvm-objdump --demangle --disassemble-all target/riscv64gc-unknown-none-elf/debug/kernel
+
+addr:
+	@ADDR="0x$$(echo $(PC) | sed 's/^0x//')"; \
+	END=$$(printf "0x%x" $$((ADDR + 32))); \
+	$(LLVM_BIN)/llvm-objdump -d -l --demangle --start-address=$$ADDR --stop-address=$$END $(KERNEL_DEBUG_BIN) 2>/dev/null
 
 test_crates:
 	cargo test --workspace --exclude kernel
