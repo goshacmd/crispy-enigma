@@ -260,9 +260,9 @@ impl KernelThreadRunnable {
             entry,
             trapframe: UnsafeCell::new(Trapframe::with_pc_and_sp(
                 (kernel_thread::thread_start as *const ()).expose_provenance(),
-                // keep 128 bytes on the stack for trampoline
+                // keep 1024 bytes on the stack for trampoline
                 // FIXME: can this be avoided?
-                stack_start.as_usize() - 128,
+                stack_start.as_usize() - 1024,
             )),
             trampoline_context: UnsafeCell::new(KernelThreadYieldContext::with_ra_and_sp(
                 kernel_thread_trap::kernel_thread_trampoline,
