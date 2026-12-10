@@ -16,7 +16,7 @@ use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
 use crate::platform::QemuVirtMachine::{
     self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, WORKER_THREAD_STACK_VIRT_ADDR,
 };
-use crate::riscv::s_csr;
+use crate::riscv::{s_csr, sfence_vma_all};
 use crate::share::Global;
 
 pub use super::paging::{AccessControl, Permissions};
@@ -50,6 +50,7 @@ pub fn init() {
 /// Configures current hart to enable kernel page table mapping
 pub fn init_hart() {
     activate_kernel_page_table();
+    sfence_vma_all();
 }
 
 #[inline]
@@ -59,11 +60,13 @@ pub fn activate_kernel_page_table() {
         0,
         get_kernel_address_space().root_ppn().value(),
     );
-    s_csr::set_satp(satp);
+    unsafe {
+        s_csr::set_satp(satp);
+    }
 }
 
 #[inline]
-pub fn activate_process_page_table(proc: &ProcessRunnable) {
+pub unsafe fn activate_process_page_table(proc: &ProcessRunnable) {
     let satp = s_csr::Satp::new(
         s_csr::SatpMode::Sv39,
         pid_to_vm_asid(proc.pid).0 as u64,

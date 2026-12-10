@@ -32,17 +32,19 @@ pub fn init_hart() {
 pub fn activate_kernel_interrupt_handler() {
     let handler_addr = addr_of_asm_kernel_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
-    s_csr::set_stvec(stvec);
+    unsafe {
+        s_csr::set_stvec(stvec);
+    }
 }
 
-pub fn activate_kernel_thread_interrupt_handler() {
+pub unsafe fn activate_kernel_thread_interrupt_handler() {
     // TODO:
     let handler_addr = addr_of_asm_kernel_thread_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
     s_csr::set_stvec(stvec);
 }
 
-pub fn activate_user_process_interrupt_handler() {
+pub unsafe fn activate_user_process_interrupt_handler() {
     let handler_addr = addr_of_asm_user_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
     s_csr::set_stvec(stvec);

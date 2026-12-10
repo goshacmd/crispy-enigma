@@ -32,10 +32,8 @@ pub fn sfence_vma(asid: u64, addr: u64) {
 }
 
 #[inline]
-pub fn sret() -> ! {
-    unsafe {
-        asm!("sret", options(noreturn));
-    }
+pub unsafe fn sret() -> ! {
+    asm!("sret", options(noreturn));
 }
 
 #[inline]

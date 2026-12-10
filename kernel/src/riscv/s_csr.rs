@@ -74,10 +74,8 @@ pub fn sstatus() -> Sstatus {
     Sstatus { bits: v }
 }
 #[inline]
-pub fn set_sstatus(sstatus: Sstatus) {
-    unsafe {
-        asm!("csrw sstatus, {v}", v = in(reg) sstatus.bits);
-    }
+pub unsafe fn set_sstatus(sstatus: Sstatus) {
+    asm!("csrw sstatus, {v}", v = in(reg) sstatus.bits);
 }
 
 #[inline]
@@ -108,11 +106,9 @@ pub fn stvec() -> Tvec {
     Tvec::from_bits(v)
 }
 #[inline]
-pub fn set_stvec(stvec: Tvec) {
+pub unsafe fn set_stvec(stvec: Tvec) {
     let addr = stvec.bits();
-    unsafe {
-        asm!("csrw stvec, {addr}", addr = in(reg) addr);
-    }
+    asm!("csrw stvec, {addr}", addr = in(reg) addr);
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -424,8 +420,6 @@ pub fn satp() -> Satp {
     Satp { bits: v }
 }
 #[inline]
-pub fn set_satp(satp: Satp) {
-    unsafe {
-        asm!("csrw satp, {v}", v = in(reg) satp.bits);
-    }
+pub unsafe fn set_satp(satp: Satp) {
+    asm!("csrw satp, {v}", v = in(reg) satp.bits);
 }
