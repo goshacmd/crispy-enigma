@@ -14,6 +14,7 @@ use core::sync::atomic::{Ordering, fence};
 use crate::arch::PAGE_SIZE;
 use crate::bitset::BitSet;
 use crate::memory::{PhysicalAddress, phys};
+use crate::riscv;
 
 use super::mmio::{
     Mmio, MmioMut, MmioValue, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable, WriteOnly,
@@ -156,7 +157,7 @@ pub struct QueueRequestId(pub u64);
 struct PendingReq {
     req_id: QueueRequestId,
     req: BlkRequest,
-    buf: Box<[u8; SECTOR_SIZE]>,
+    buf: NonNull<[u8; SECTOR_SIZE]>,
     resp: BlkResponse,
 }
 
@@ -213,7 +214,7 @@ impl AvailRingWrapper {
         }
     }
 
-    unsafe fn write_slot_wrapped(&mut self, slot: u32, descr_idx: DescrIdx) {
+    unsafe fn write_slot_wrapped(&mut self, slot: u16, descr_idx: DescrIdx) {
         let ring_idx = slot as usize % QUEUE_SIZE;
         unsafe {
             let ring_ptr = &raw mut (*self.inner.as_ptr()).ring;
@@ -235,7 +236,7 @@ impl UsedRingWrapper {
         }
     }
 
-    unsafe fn read_slot_wrapped(&self, slot: u32) -> UsedElem {
+    unsafe fn read_slot_wrapped(&self, slot: u16) -> UsedElem {
         let ring_idx = slot as usize % QUEUE_SIZE;
         unsafe {
             let ring_ptr = &raw const (*self.inner.as_ptr()).ring;
@@ -252,8 +253,8 @@ struct VirtIOBlkQueue {
     avail: AvailRingWrapper,
     // pointer to used ring. must be page size aligned
     used: UsedRingWrapper,
-    seen_used_idx: u32,
-    pending_reqs: [Option<Box<PendingReq>>; QUEUE_SIZE],
+    seen_used_idx: u16,
+    pending_reqs: [Option<NonNull<PendingReq>>; QUEUE_SIZE],
     // keeps track of whether a given ID is free
     free_count: usize,
     free: [bool; QUEUE_SIZE],
@@ -376,16 +377,21 @@ impl VirtIOBlkQueue {
 
         let (id1, id2, id3) = self.alloc_3_desc_idx().ok_or(())?;
 
-        let mut pending_req = Box::new(PendingReq {
+        let buf_len = buf_box.len();
+        let buf_ptr = Box::into_raw(buf_box);
+
+        let pending_req = Box::new(PendingReq {
             req_id,
             req,
-            buf: buf_box,
+            buf: NonNull::new(buf_ptr).unwrap(),
             resp: BlkResponse {
                 status: BlkResponseStatus::NotReady.into(),
             },
         });
+        let pending_req_ptr = Box::into_raw(pending_req);
 
-        let req_addr = &mut pending_req.req as *mut BlkRequest as u64;
+        let req_ptr = unsafe { &raw const (*pending_req_ptr).req };
+        let req_addr = req_ptr as u64;
         let req_desc = QueueDescriptior {
             addr: Addr(req_addr),
             len: size_of::<BlkRequest>() as u32,
@@ -395,17 +401,18 @@ impl VirtIOBlkQueue {
 
         // TODO: refactor this
 
-        let buf_addr = pending_req.buf.as_mut() as *mut u8 as u64;
+        let buf_addr = buf_ptr as u64;
         let buf_desc = QueueDescriptior {
             addr: Addr(buf_addr),
-            len: pending_req.buf.len() as u32,
+            len: buf_len as u32,
             flags: QueueDescriptorFlags::empty()
                 .add(QueueDescriptorFlagBit::Write)
                 .add(QueueDescriptorFlagBit::Next),
             next: id3,
         };
 
-        let resp_addr = &mut pending_req.resp as *mut _ as u64;
+        let resp_ptr = unsafe { &raw mut (*pending_req_ptr).resp };
+        let resp_addr = resp_ptr as u64;
         let resp_desc = QueueDescriptior {
             addr: Addr(resp_addr),
             len: size_of::<BlkResponse>() as u32,
@@ -413,15 +420,14 @@ impl VirtIOBlkQueue {
             next: DescrIdx(0),
         };
 
-        self.pending_reqs[id1.0 as usize] = Some(pending_req);
+        self.pending_reqs[id1.0 as usize] = Some(NonNull::new(pending_req_ptr).unwrap());
 
         unsafe {
             self.desc.write_desc(id1, req_desc);
             self.desc.write_desc(id2, buf_desc);
             self.desc.write_desc(id3, resp_desc);
 
-            self.avail
-                .write_slot_wrapped(self.avail.read_idx().0 as u32, id1);
+            self.avail.write_slot_wrapped(self.avail.read_idx().0, id1);
         }
 
         fence(Ordering::SeqCst);
@@ -430,7 +436,7 @@ impl VirtIOBlkQueue {
             self.avail.incr_idx();
         }
 
-        fence(Ordering::SeqCst);
+        riscv::fence();
 
         transport.notify();
 
@@ -439,7 +445,8 @@ impl VirtIOBlkQueue {
 
     fn pop(&mut self) -> Option<FinishedReq> {
         let used_idx = unsafe { self.used.read_idx() };
-        if self.seen_used_idx != used_idx.0 as u32 {
+        if self.seen_used_idx != used_idx.0 {
+            fence(Ordering::Acquire);
             let used_elem = unsafe { self.used.read_slot_wrapped(self.seen_used_idx) };
             let desc_idx = &used_elem.id;
             let req_descr_idx = DescrIdx(desc_idx.0 as u16);
@@ -448,11 +455,13 @@ impl VirtIOBlkQueue {
             let buf_descr = unsafe { self.desc.read_desc(buf_descr_idx) };
             let resp_descr_idx = buf_descr.next;
 
-            let pending_req = self.pending_reqs[used_elem.id.0 as usize].take().unwrap();
+            let pending_req_ptr = self.pending_reqs[used_elem.id.0 as usize].take().unwrap();
+            let pending_req = unsafe { Box::from_raw(pending_req_ptr.as_ptr()) };
 
             let req_id = pending_req.req_id;
             let req = pending_req.req;
-            let buf = pending_req.buf;
+            let buf_ptr = pending_req.buf;
+            let buf = unsafe { Box::from_raw(buf_ptr.as_ptr()) };
             let resp = pending_req.resp;
 
             let finished_req = FinishedReq {
@@ -466,7 +475,7 @@ impl VirtIOBlkQueue {
             self.free_desc_idx(buf_descr_idx);
             self.free_desc_idx(resp_descr_idx);
 
-            self.seen_used_idx = (self.seen_used_idx + 1) % QUEUE_SIZE as u32;
+            self.seen_used_idx = self.seen_used_idx.wrapping_add(1);
 
             Some(finished_req)
         } else {
