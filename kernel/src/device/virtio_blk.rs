@@ -167,13 +167,91 @@ pub struct FinishedReq {
     pub resp: BlkResponse,
 }
 
+#[repr(transparent)]
+struct DescArrayWrapper {
+    inner: NonNull<[QueueDescriptior]>,
+}
+impl DescArrayWrapper {
+    unsafe fn write_desc(&mut self, idx: DescrIdx, desc: QueueDescriptior) {
+        unsafe {
+            self.element_ptr(idx).write_volatile(desc);
+        }
+    }
+
+    unsafe fn read_desc(&self, idx: DescrIdx) -> QueueDescriptior {
+        unsafe { self.element_ptr(idx).read_volatile() }
+    }
+
+    fn element_ptr(&self, idx: DescrIdx) -> *mut QueueDescriptior {
+        assert!((idx.0 as usize) < QUEUE_SIZE);
+        unsafe {
+            self.inner
+                .as_ptr()
+                .cast::<QueueDescriptior>()
+                .add(idx.0 as usize)
+        }
+    }
+}
+
+#[repr(transparent)]
+struct AvailRingWrapper {
+    inner: NonNull<AvailRing>,
+}
+impl AvailRingWrapper {
+    unsafe fn read_idx(&self) -> RingIdx {
+        unsafe {
+            let idx_ptr = &raw const (*self.inner.as_ptr()).idx;
+            idx_ptr.read_volatile()
+        }
+    }
+
+    unsafe fn incr_idx(&mut self) {
+        unsafe {
+            let idx_ptr = &raw mut (*self.inner.as_ptr()).idx;
+            let next_idx = RingIdx(idx_ptr.read_volatile().0.wrapping_add(1));
+            idx_ptr.write_volatile(next_idx);
+        }
+    }
+
+    unsafe fn write_slot_wrapped(&mut self, slot: u32, descr_idx: DescrIdx) {
+        let ring_idx = slot as usize % QUEUE_SIZE;
+        unsafe {
+            let ring_ptr = &raw mut (*self.inner.as_ptr()).ring;
+            let slot_ptr = ring_ptr.cast::<DescrIdx>().add(ring_idx);
+            slot_ptr.write_volatile(descr_idx);
+        }
+    }
+}
+
+#[repr(transparent)]
+struct UsedRingWrapper {
+    inner: NonNull<UsedRing>,
+}
+impl UsedRingWrapper {
+    unsafe fn read_idx(&self) -> RingIdx {
+        unsafe {
+            let idx_ptr = &raw const (*self.inner.as_ptr()).idx;
+            idx_ptr.read_volatile()
+        }
+    }
+
+    unsafe fn read_slot_wrapped(&self, slot: u32) -> UsedElem {
+        let ring_idx = slot as usize % QUEUE_SIZE;
+        unsafe {
+            let ring_ptr = &raw const (*self.inner.as_ptr()).ring;
+            let slot_ptr = ring_ptr.cast::<UsedElem>().add(ring_idx);
+            slot_ptr.read_volatile()
+        }
+    }
+}
+
 struct VirtIOBlkQueue {
     // pointer to array of descriptors. must be page size aligned
-    desc: NonNull<[QueueDescriptior]>,
+    desc: DescArrayWrapper,
     // pointer to available ring. must be page size aligned
-    avail: NonNull<AvailRing>,
+    avail: AvailRingWrapper,
     // pointer to used ring. must be page size aligned
-    used: NonNull<UsedRing>,
+    used: UsedRingWrapper,
     seen_used_idx: u32,
     pending_reqs: [Option<Box<PendingReq>>; QUEUE_SIZE],
     // keeps track of whether a given ID is free
@@ -232,9 +310,15 @@ impl VirtIOBlkQueue {
         );
 
         Ok(VirtIOBlkQueue {
-            desc: NonNull::new(desc_slice_ptr).unwrap(),
-            avail: NonNull::new(avail_ptr).unwrap(),
-            used: NonNull::new(used_ptr).unwrap(),
+            desc: DescArrayWrapper {
+                inner: NonNull::new(desc_slice_ptr).unwrap(),
+            },
+            avail: AvailRingWrapper {
+                inner: NonNull::new(avail_ptr).unwrap(),
+            },
+            used: UsedRingWrapper {
+                inner: NonNull::new(used_ptr).unwrap(),
+            },
             seen_used_idx: 0,
             pending_reqs: core::array::from_fn(|_| None),
             free_count: QUEUE_SIZE,
@@ -297,7 +381,7 @@ impl VirtIOBlkQueue {
             req,
             buf: buf_box,
             resp: BlkResponse {
-                status: BlkResponseStatus::NotReady,
+                status: BlkResponseStatus::NotReady.into(),
             },
         });
 
@@ -331,18 +415,20 @@ impl VirtIOBlkQueue {
 
         self.pending_reqs[id1.0 as usize] = Some(pending_req);
 
-        let desc = unsafe { self.desc.as_mut() };
-        desc[id1] = req_desc;
-        desc[id2] = buf_desc;
-        desc[id3] = resp_desc;
+        unsafe {
+            self.desc.write_desc(id1, req_desc);
+            self.desc.write_desc(id2, buf_desc);
+            self.desc.write_desc(id3, resp_desc);
 
-        let avail = unsafe { self.avail.as_mut() };
-        let avail_idx = avail.idx.0 as usize % (QUEUE_SIZE as usize);
-        avail.ring[avail_idx] = id1;
+            self.avail
+                .write_slot_wrapped(self.avail.read_idx().0 as u32, id1);
+        }
 
         fence(Ordering::SeqCst);
 
-        avail.idx.0 += 1;
+        unsafe {
+            self.avail.incr_idx();
+        }
 
         fence(Ordering::SeqCst);
 
@@ -352,15 +438,14 @@ impl VirtIOBlkQueue {
     }
 
     fn pop(&mut self) -> Option<FinishedReq> {
-        let used = unsafe { self.used.as_mut() };
-        let desc = unsafe { self.desc.as_mut() };
-        if self.seen_used_idx != used.idx.0 as u32 {
-            let used_elem = &used.ring[self.seen_used_idx as usize % QUEUE_SIZE];
+        let used_idx = unsafe { self.used.read_idx() };
+        if self.seen_used_idx != used_idx.0 as u32 {
+            let used_elem = unsafe { self.used.read_slot_wrapped(self.seen_used_idx) };
             let desc_idx = &used_elem.id;
             let req_descr_idx = DescrIdx(desc_idx.0 as u16);
-            let req_descr = &desc[req_descr_idx];
+            let req_descr = unsafe { self.desc.read_desc(req_descr_idx) };
             let buf_descr_idx = req_descr.next;
-            let buf_descr = &desc[buf_descr_idx];
+            let buf_descr = unsafe { self.desc.read_desc(buf_descr_idx) };
             let resp_descr_idx = buf_descr.next;
 
             let pending_req = self.pending_reqs[used_elem.id.0 as usize].take().unwrap();
@@ -727,7 +812,7 @@ struct BlkRequest {
 
 #[repr(C)]
 pub struct BlkResponse {
-    pub status: BlkResponseStatus,
+    pub status: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -750,6 +835,24 @@ pub enum BlkResponseStatus {
     Unsupp = 2,
     NotReady = 199, // can be any value other than the first 3
 }
+impl From<BlkResponseStatus> for u8 {
+    fn from(value: BlkResponseStatus) -> Self {
+        value as u8
+    }
+}
+impl TryFrom<u8> for BlkResponseStatus {
+    type Error = ();
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(BlkResponseStatus::Ok),
+            1 => Ok(BlkResponseStatus::IOErr),
+            2 => Ok(BlkResponseStatus::Unsupp),
+            199 => Ok(BlkResponseStatus::NotReady),
+            _ => Err(()),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
@@ -766,24 +869,6 @@ struct QueueDescriptior {
     len: u32,
     flags: QueueDescriptorFlags,
     next: DescrIdx, // index
-}
-
-impl Index<DescrIdx> for [QueueDescriptior] {
-    type Output = QueueDescriptior;
-    fn index(&self, index: DescrIdx) -> &Self::Output {
-        &self[index.0 as usize]
-    }
-}
-impl IndexMut<DescrIdx> for [QueueDescriptior] {
-    fn index_mut(&mut self, index: DescrIdx) -> &mut Self::Output {
-        &mut self[index.0 as usize]
-    }
-}
-impl Index<ElemId> for [QueueDescriptior] {
-    type Output = QueueDescriptior;
-    fn index(&self, index: ElemId) -> &Self::Output {
-        &self[index.0 as usize]
-    }
 }
 
 #[repr(C)]

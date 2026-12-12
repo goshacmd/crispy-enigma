@@ -41,8 +41,8 @@ pub fn handle_virtio0_interrupt() {
     let mut result_store = RESULT_STORE.lock();
     while let Some(finished_req) = response_queue.pop() {
         let id = RequestId(finished_req.req_id.0);
-        match finished_req.resp.status {
-            BlkResponseStatus::Ok => result_store.insert(id, Ok(finished_req.buf)),
+        match finished_req.resp.status.try_into() {
+            Ok(BlkResponseStatus::Ok) => result_store.insert(id, Ok(finished_req.buf)),
             _ => result_store.insert(id, Err(())),
         };
     }
@@ -99,8 +99,8 @@ pub async fn disk_response_task() {
     while let Some(finished_req) = responses.next().await {
         let mut result_store = RESULT_STORE.lock();
         let id = RequestId(finished_req.req_id.0);
-        match finished_req.resp.status {
-            BlkResponseStatus::Ok => result_store.insert(id, Ok(finished_req.buf)),
+        match finished_req.resp.status.try_into() {
+            Ok(BlkResponseStatus::Ok) => result_store.insert(id, Ok(finished_req.buf)),
             _ => result_store.insert(id, Err(())),
         };
 
