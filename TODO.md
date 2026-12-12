@@ -1,4 +1,6 @@
 - [ ] combine `is_in_interrupt_handler` + `HartExecutionState`
+- [ ] undocumented_unsafe_blocks + missing_safety_doc warn
+- [ ] SAFETY comments
 - [ ] single assembly trap handler that calls appropriate ctx trap handler depending on hart state
 - [ ] handle print garble when several harts panic concurrently
 - [ ] audit heap allocations & find ways to get rid of them or make them more efficient by using other allocation strategies (and audit/improve linked list allocator)
