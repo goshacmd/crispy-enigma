@@ -1,5 +1,4 @@
 use core::cell::UnsafeCell;
-use core::future::Future;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::Waker;

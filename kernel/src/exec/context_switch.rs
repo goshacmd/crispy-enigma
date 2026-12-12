@@ -213,7 +213,7 @@ _switch_hart_kernel_thread_yield_context_without_saving:
     ret
 "
 );
-extern "C" {
+unsafe extern "C" {
     fn _switch_hart_kernel_thread_yield_context(
         old: *mut KernelThreadYieldContext,
         new: *const KernelThreadYieldContext,
@@ -362,19 +362,19 @@ _restore_kernel_registers_and_sret:
     sret
     "
 );
-extern "C" {
+unsafe extern "C" {
     fn _restore_user_registers_and_sret(regs: *const CPURegisters) -> !;
     fn _restore_kernel_registers_and_sret(regs: *const CPURegisters) -> !;
 }
 
 #[inline]
 pub(super) unsafe fn restore_user_registers_and_sret(regs: *const CPURegisters) -> ! {
-    _restore_user_registers_and_sret(regs)
+    unsafe { _restore_user_registers_and_sret(regs) }
 }
 
 #[inline]
 pub(super) unsafe fn restore_kernel_registers_and_sret(regs: *const CPURegisters) -> ! {
-    _restore_kernel_registers_and_sret(regs)
+    unsafe { _restore_kernel_registers_and_sret(regs) }
 }
 
 pub(crate) use {restore_kernel_gp, switch_to_trap_stack_and_push_registers_onto_stack};

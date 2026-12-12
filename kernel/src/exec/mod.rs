@@ -13,7 +13,7 @@ use process::create_process;
 use scheduler::RoundRobinScheduler;
 
 pub use hart::{
-    get_hart_unchecked, pause_interrupts, without_interrupts, Hart, InterruptPauseGuard,
+    Hart, InterruptPauseGuard, get_hart_unchecked, pause_interrupts, without_interrupts,
 };
 pub use process::{ProcessId, ProcessRunnable};
 

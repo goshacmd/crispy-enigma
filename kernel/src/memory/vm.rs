@@ -12,9 +12,9 @@ use core::{ptr, slice};
 use crate::arch::PAGE_SIZE;
 use crate::exec::{ProcessId, ProcessRunnable};
 use crate::kernel::get_fdt_addr_and_sizd;
-use crate::memory::{phys, PhysicalAddress, VirtualAddress, PPN, VPN};
+use crate::memory::{PPN, PhysicalAddress, VPN, VirtualAddress, phys};
 use crate::platform::QemuVirtMachine::{
-    self, map_mmio_addr, map_physical_addr, KERNEL_STACK_VIRT_ADDR, WORKER_THREAD_STACK_VIRT_ADDR,
+    self, KERNEL_STACK_VIRT_ADDR, WORKER_THREAD_STACK_VIRT_ADDR, map_mmio_addr, map_physical_addr,
 };
 use crate::riscv::{s_csr, sfence_vma_all};
 use crate::share::Global;
@@ -72,7 +72,9 @@ pub unsafe fn activate_process_page_table(proc: &ProcessRunnable) {
         pid_to_vm_asid(proc.pid).0 as u64,
         proc.page_table_ppn().value(),
     );
-    s_csr::set_satp(satp);
+    unsafe {
+        s_csr::set_satp(satp);
+    }
 }
 
 pub fn worker_thread_stack_start() -> VirtualAddress {
@@ -118,8 +120,8 @@ fn non_kernel_level2_indices() -> impl Iterator<Item = usize> {
 
 const WORKER_STACK_GUARD_PAGES: usize = 1;
 const WORKER_STACK_PAGES: usize = 40; // FIXME: really, this shouldn't need to be as large
-                                      // TODO: ^ panic when worker stack overflows. guard page is clearly not working?
-                                      // caused by the fact that s-mode trap handler saves registers on stack...
+// TODO: ^ panic when worker stack overflows. guard page is clearly not working?
+// caused by the fact that s-mode trap handler saves registers on stack...
 
 pub struct KernelAddressSpace {
     address_space: AddressSpace,
@@ -365,11 +367,7 @@ impl<'a> PhysicalBuf<'a> {
     fn size_in_pages(&self) -> usize {
         let at_least = self.len / PAGE_SIZE;
         let rem = self.len % PAGE_SIZE;
-        if rem == 0 {
-            at_least
-        } else {
-            at_least + 1
-        }
+        if rem == 0 { at_least } else { at_least + 1 }
     }
 
     fn paged_iter(&'a self) -> impl Iterator<Item = &'a [u8]> + 'a {

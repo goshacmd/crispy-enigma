@@ -167,7 +167,7 @@ fn post_boot_hart(_hartid: u8) -> ! {
     exec::scheduler(scheduler_ctx);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn kmain(hartid: u64, fdt_ptr: *const u8) -> ! {
     // TODO: read fdt, use that for initializing devices
 

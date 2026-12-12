@@ -1,5 +1,4 @@
-use crate::layout::{BlockNumber, BLOCK_SIZE, SECTOR_SIZE};
-use core::future::Future;
+use crate::layout::{BLOCK_SIZE, BlockNumber, SECTOR_SIZE};
 
 pub trait BlockDevice {
     /// Size in bytes

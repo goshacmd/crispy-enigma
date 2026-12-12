@@ -3,7 +3,7 @@
 use core::alloc::Layout;
 use core::slice;
 
-use super::{PhysicalAddress, PPN};
+use super::{PPN, PhysicalAddress};
 use crate::allocator::LinkedListAllocator;
 use crate::arch::PAGE_SIZE;
 use crate::spinlock::Spinlock;

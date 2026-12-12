@@ -1,8 +1,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::fs_api::{FileType, FsApi};
 use crate::Path;
+use crate::fs_api::{FileType, FsApi};
 
 pub async fn print_fs_debug(out: &mut impl core::fmt::Write, fs: &mut impl FsApi) {
     let root_path = Path::parse("/").unwrap();

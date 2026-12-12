@@ -1,5 +1,4 @@
 use alloc::vec::Vec;
-use core::future::Future;
 
 use crate::layout::InodeNumber;
 use crate::{Path, ShortAsciiString};
@@ -33,7 +32,7 @@ pub trait FsApi {
     fn touch(&mut self, path: &Path) -> impl Future<Output = Result<InodeNumber, &'static str>>;
 
     fn read_file_all(&mut self, path: &Path)
-        -> impl Future<Output = Result<Vec<u8>, &'static str>>;
+    -> impl Future<Output = Result<Vec<u8>, &'static str>>;
 
     fn write_file_all(
         &mut self,

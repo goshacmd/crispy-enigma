@@ -2,7 +2,6 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::task::Wake;
-use core::future::Future;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Poll, Waker};
 use crossbeam::queue::ArrayQueue;
@@ -10,7 +9,7 @@ use crossbeam::queue::ArrayQueue;
 use crate::arch::get_hartid;
 use crate::console::console_echo_task;
 use crate::disk::disk_response_task;
-use crate::time::{sleep, Duration};
+use crate::time::{Duration, sleep};
 
 use rrosfs::FsApi;
 

@@ -1,7 +1,5 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use core::future::Future;
-use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::{Poll, Waker};
 use crossbeam::queue::ArrayQueue;
@@ -9,7 +7,7 @@ use futures_util::task::AtomicWaker;
 use futures_util::{Stream, StreamExt};
 
 use crate::device::virtio_blk::{
-    BlkResponseStatus, FinishedReq, QueueRequestId, VirtIOBlk, SECTOR_SIZE,
+    BlkResponseStatus, FinishedReq, QueueRequestId, SECTOR_SIZE, VirtIOBlk,
 };
 use crate::share::Global;
 use crate::spinlock::Spinlock;

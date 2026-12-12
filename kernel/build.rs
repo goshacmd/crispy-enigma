@@ -1,6 +1,6 @@
 use std::{env, fs};
 
-use rrosfs::{mkfs, InMemoryBlockDev};
+use rrosfs::{InMemoryBlockDev, mkfs};
 
 macro_rules! aw {
     ($e:expr) => {

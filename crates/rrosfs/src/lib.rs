@@ -9,7 +9,7 @@ mod path;
 mod short_string;
 mod sliced_block_device;
 
-pub use fs::{mkfs, Fs};
+pub use fs::{Fs, mkfs};
 pub use fs_api::FsApi;
 pub use path::Path;
 pub use short_string::ShortAsciiString;

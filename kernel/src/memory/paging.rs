@@ -2,7 +2,7 @@
 
 use bit_field::BitField;
 
-use crate::memory::{phys, PhysicalAddress, PPN};
+use crate::memory::{PPN, PhysicalAddress, phys};
 
 /// Index is a segment of VPN. In a three-level page table system, the virtual address will have three such VPN segments in it.
 /// vpn[2] indexes root page table

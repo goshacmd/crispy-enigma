@@ -4,7 +4,7 @@ use core::arch::{asm, global_asm};
 
 use crate::arch::get_hartid;
 use crate::exec::context_switch::{
-    restore_kernel_gp, switch_to_trap_stack_and_push_registers_onto_stack, CPURegisters,
+    CPURegisters, restore_kernel_gp, switch_to_trap_stack_and_push_registers_onto_stack,
 };
 use crate::exec::get_hart_unchecked;
 use crate::panic::has_panicked;
@@ -41,13 +41,17 @@ pub unsafe fn activate_kernel_thread_interrupt_handler() {
     // TODO:
     let handler_addr = addr_of_asm_kernel_thread_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
-    s_csr::set_stvec(stvec);
+    unsafe {
+        s_csr::set_stvec(stvec);
+    }
 }
 
 pub unsafe fn activate_user_process_interrupt_handler() {
     let handler_addr = addr_of_asm_user_interrupt_handler();
     let stvec = Tvec::new(TrapMode::Direct, handler_addr);
-    s_csr::set_stvec(stvec);
+    unsafe {
+        s_csr::set_stvec(stvec);
+    }
 }
 
 #[inline]
@@ -74,7 +78,7 @@ pub fn interrupts_enabled() -> bool {
 #[inline]
 /// Enables device interrupts
 pub unsafe fn bare_interrupts_on() -> bool {
-    s_csr::enable_sstatus_sie()
+    unsafe { s_csr::enable_sstatus_sie() }
 }
 #[inline]
 /// Disables device interrupts
@@ -125,25 +129,28 @@ fn make_raw_trap_info(regs: *mut CPURegisters) -> RawTrapInfo {
 }
 
 /// Gets called via assembly code if an interrupt occurs while running in S-mode
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn host_scheduler_trap_handler(regs: *mut CPURegisters) -> ! {
     let raw_trap_info = make_raw_trap_info(regs);
-
-    get_hart_unchecked().handle_kernel_trap(raw_trap_info);
+    unsafe {
+        get_hart_unchecked().handle_kernel_trap(raw_trap_info);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn guest_kernel_thread_trap_handler(regs: *mut CPURegisters) -> ! {
     let raw_trap_info = make_raw_trap_info(regs);
-
-    get_hart_unchecked().handle_exe_kernel_thread_trap(raw_trap_info);
+    unsafe {
+        get_hart_unchecked().handle_exe_kernel_thread_trap(raw_trap_info);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn guest_user_trap_handler(regs: *mut CPURegisters) -> ! {
     let raw_trap_info = make_raw_trap_info(regs);
-
-    get_hart_unchecked().handle_exe_user_trap(raw_trap_info);
+    unsafe {
+        get_hart_unchecked().handle_exe_user_trap(raw_trap_info);
+    }
 }
 
 // TODO: use hart interrupt stacks in trap handlers
@@ -196,7 +203,7 @@ _xut:
     j _xut
 "
 );
-extern "C" {
+unsafe extern "C" {
     fn _supervisor_kernel_interrupt_handler();
     fn _supervisor_user_interrupt_handler();
     fn _supervisor_kernel_thread_interrupt_handler();

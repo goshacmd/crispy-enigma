@@ -3,7 +3,7 @@
 use bit_field::BitField;
 use core::arch::asm;
 
-pub use crate::riscv::m_csr::{Tvec, SPP};
+pub use crate::riscv::m_csr::{SPP, Tvec};
 
 // TODO: #[inline] _all_
 
@@ -75,7 +75,9 @@ pub fn sstatus() -> Sstatus {
 }
 #[inline]
 pub unsafe fn set_sstatus(sstatus: Sstatus) {
-    asm!("csrw sstatus, {v}", v = in(reg) sstatus.bits);
+    unsafe {
+        asm!("csrw sstatus, {v}", v = in(reg) sstatus.bits);
+    }
 }
 
 #[inline]
@@ -108,7 +110,9 @@ pub fn stvec() -> Tvec {
 #[inline]
 pub unsafe fn set_stvec(stvec: Tvec) {
     let addr = stvec.bits();
-    asm!("csrw stvec, {addr}", addr = in(reg) addr);
+    unsafe {
+        asm!("csrw stvec, {addr}", addr = in(reg) addr);
+    }
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -421,5 +425,7 @@ pub fn satp() -> Satp {
 }
 #[inline]
 pub unsafe fn set_satp(satp: Satp) {
-    asm!("csrw satp, {v}", v = in(reg) satp.bits);
+    unsafe {
+        asm!("csrw satp, {v}", v = in(reg) satp.bits);
+    }
 }

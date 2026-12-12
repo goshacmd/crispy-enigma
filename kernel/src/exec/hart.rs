@@ -1,14 +1,14 @@
 use core::cell::{Cell, UnsafeCell};
 use core::num::NonZeroUsize;
-use core::sync::atomic::{compiler_fence, AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering, compiler_fence};
 
 use crate::arch::get_hartid;
-use crate::irq::{uniformly_handle_device_and_clock_interrupts, TrapCause};
+use crate::irq::{TrapCause, uniformly_handle_device_and_clock_interrupts};
 use crate::memory::VirtualAddress;
 use crate::share::hart_local;
 use crate::trap::{
-    activate_kernel_interrupt_handler, bare_interrupts_off, bare_interrupts_on, interrupts_enabled,
-    stop_hart_if_panicked, RawTrapInfo,
+    RawTrapInfo, activate_kernel_interrupt_handler, bare_interrupts_off, bare_interrupts_on,
+    interrupts_enabled, stop_hart_if_panicked,
 };
 
 use super::context_switch::{self, CPURegisters, KernelThreadYieldContext, Trapframe};
@@ -25,7 +25,7 @@ fn get_hart<'a>(guard: &'a InterruptPauseGuard) -> &'a Hart {
 }
 
 pub unsafe fn get_hart_unchecked() -> &'static Hart {
-    HART.get_unchecked()
+    unsafe { HART.get_unchecked() }
 }
 
 #[repr(align(64))]
@@ -43,7 +43,7 @@ impl Hart {
         let hartid = get_hartid();
         stop_hart_if_panicked();
         // kernel interrupt handler already active
-        let scheduler_trap_ctx = SchedulerTrapCtx::enter(&self);
+        let scheduler_trap_ctx = unsafe { SchedulerTrapCtx::enter(&self) };
         let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
 
         match trap_info.cause {
@@ -65,13 +65,15 @@ impl Hart {
         stop_hart_if_panicked();
         activate_kernel_interrupt_handler();
 
-        let kernel_thread_trap_ctx = KernelThreadTrapCtx::enter(&self);
+        let kernel_thread_trap_ctx = unsafe { KernelThreadTrapCtx::enter(&self) };
         let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
         let kernel_thread_ptr = kernel_thread_trap_ctx.get_kernel_thread();
 
-        let tf = (*kernel_thread_ptr).trapframe_ptr();
-        (*tf).pc = trap_info.sepc as usize;
-        (*tf).regs = *trap_info.regs;
+        unsafe {
+            let tf = (*kernel_thread_ptr).trapframe_ptr();
+            (*tf).pc = trap_info.sepc as usize;
+            (*tf).regs = *trap_info.regs;
+        }
 
         kernel_thread_trap_ctx.switch_to_scheduler(GuestTrapInfo {
             cause: trap_info.cause,
@@ -83,13 +85,15 @@ impl Hart {
         stop_hart_if_panicked();
         activate_kernel_interrupt_handler();
 
-        let user_process_trap_ctx = UserProcessKernelThreadTrapCtx::enter(self);
+        let user_process_trap_ctx = unsafe { UserProcessKernelThreadTrapCtx::enter(self) };
         let trap_info = uniformly_handle_device_and_clock_interrupts(raw_trap_info);
         let proc = user_process_trap_ctx.get_process_ptr();
 
-        let tf = (*proc).trapframe_ptr();
-        (*tf).pc = trap_info.sepc as usize;
-        (*tf).regs = *trap_info.regs;
+        unsafe {
+            let tf = (*proc).trapframe_ptr();
+            (*tf).pc = trap_info.sepc as usize;
+            (*tf).regs = *trap_info.regs;
+        }
 
         user_process_trap_ctx.switch_to_scheduler(GuestTrapInfo {
             cause: trap_info.cause,
@@ -606,16 +610,16 @@ impl<'a> Drop for UserProcessKernelThreadTrapCtx<'a> {
 
 /// Utilities that only make sense when we're on the main kernel thread (scheduler)
 mod scheduler_thread {
-    use core::sync::atomic::{compiler_fence, Ordering};
+    use core::sync::atomic::{Ordering, compiler_fence};
 
-    use crate::exec::syscall::{handle_syscall, SyscallOutcome};
+    use crate::exec::syscall::{SyscallOutcome, handle_syscall};
     use crate::irq::TrapCause;
     use crate::memory::vm;
     use crate::riscv::s_csr;
     use crate::trap::{bare_interrupts_off, bare_interrupts_on};
 
-    use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::super::Hart;
+    use super::super::context_switch::yield_hart_to_kernel_thread;
     use super::{InterruptsStatus, KernelThreadRunnable, ProcessPollResult, ProcessRunnable};
 
     pub(super) unsafe fn run_process_for_timeslice(
@@ -639,7 +643,9 @@ mod scheduler_thread {
 
         let exec_state = &hart.execution_state;
         // TODO: asid management
-        vm::activate_process_page_table(unsafe { &*process_ptr }); // switch to process page table
+        unsafe {
+            vm::activate_process_page_table(&*process_ptr); // switch to process page table
+        }
 
         let poll_result = loop {
             exec_state.put_process(process_ptr);
@@ -648,7 +654,9 @@ mod scheduler_thread {
             let process_thread_context = exec_state.get_current_process_kernel_thread_context_ptr();
 
             compiler_fence(Ordering::SeqCst);
-            yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
+            unsafe {
+                yield_hart_to_kernel_thread(scheduler_thread_context, process_thread_context);
+            }
             compiler_fence(Ordering::SeqCst);
 
             let trap_info = exec_state.pop_process();
@@ -661,17 +669,19 @@ mod scheduler_thread {
                 }
                 TrapCause::Exception(exc) => match exc {
                     s_csr::Exception::UserEnvCall => {
-                        let tf = (*process_ptr).trapframe_ptr();
+                        unsafe {
+                            let tf = (*process_ptr).trapframe_ptr();
 
-                        // pc points at `ecall` instruction, but we want to return to the next instruction
-                        (*tf).pc += 4;
+                            // pc points at `ecall` instruction, but we want to return to the next instruction
+                            (*tf).pc += 4;
 
-                        // TODO: interrupts on?
+                            // TODO: interrupts on?
 
-                        match handle_syscall(process_ptr) {
-                            SyscallOutcome::Proceed => {}
-                            SyscallOutcome::Exit(exit_code) => {
-                                break ProcessPollResult::Completed(exit_code);
+                            match handle_syscall(process_ptr) {
+                                SyscallOutcome::Proceed => {}
+                                SyscallOutcome::Exit(exit_code) => {
+                                    break ProcessPollResult::Completed(exit_code);
+                                }
                             }
                         }
                     }
@@ -684,7 +694,9 @@ mod scheduler_thread {
 
         vm::activate_kernel_page_table();
 
-        bare_interrupts_on();
+        unsafe {
+            bare_interrupts_on();
+        }
 
         poll_result
     }
@@ -717,11 +729,13 @@ mod scheduler_thread {
             let kernel_thread_context = hart_exec.get_current_kernel_thread_yield_context_ptr();
 
             compiler_fence(Ordering::SeqCst);
-            yield_hart_to_kernel_thread(scheduler_thread_context, kernel_thread_context);
+            unsafe {
+                yield_hart_to_kernel_thread(scheduler_thread_context, kernel_thread_context);
+            }
             compiler_fence(Ordering::SeqCst);
 
             let trap_info = hart_exec.pop_kernel_thread();
-            let sepc = (*(*kernel_thread_ptr).trapframe_ptr()).pc;
+            let sepc = unsafe { (*(*kernel_thread_ptr).trapframe_ptr()).pc };
 
             match trap_info.cause {
                 TrapCause::HandledDeviceInterrupt => continue,
@@ -736,7 +750,9 @@ mod scheduler_thread {
             }
         }
 
-        bare_interrupts_on();
+        unsafe {
+            bare_interrupts_on();
+        }
     }
 }
 
@@ -765,7 +781,7 @@ mod kernel_thread {
 }
 
 mod kernel_thread_trap {
-    use core::sync::atomic::{compiler_fence, Ordering};
+    use core::sync::atomic::{Ordering, compiler_fence};
 
     use crate::riscv::s_csr;
     use crate::trap::{
@@ -773,7 +789,7 @@ mod kernel_thread_trap {
     };
 
     use super::super::context_switch::{restore_kernel_registers_and_sret, restore_kernel_thread};
-    use super::{get_hart_unchecked, GuestTrapInfo, Hart};
+    use super::{GuestTrapInfo, Hart, get_hart_unchecked};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_scheduler_thread` callsite
     pub(super) unsafe fn switch_to_scheduler_thread(hart: &Hart, trap_info: GuestTrapInfo) -> ! {
@@ -787,7 +803,9 @@ mod kernel_thread_trap {
         exec_state.set_kernel_thread_trap(trap_info);
 
         compiler_fence(Ordering::SeqCst);
-        restore_kernel_thread(scheduler_thread_context);
+        unsafe {
+            restore_kernel_thread(scheduler_thread_context);
+        }
         #[allow(unreachable_code)]
         {
             compiler_fence(Ordering::SeqCst);
@@ -796,21 +814,25 @@ mod kernel_thread_trap {
     }
 
     pub(super) unsafe fn kernel_thread_trampoline() -> ! {
-        let hart = get_hart_unchecked();
-        switch_to_kernel_thread(hart);
+        unsafe {
+            let hart = get_hart_unchecked();
+            switch_to_kernel_thread(hart);
+        }
     }
 
     pub(super) unsafe fn switch_to_kernel_thread(hart: &Hart) -> ! {
         bare_interrupts_off();
 
-        activate_kernel_thread_interrupt_handler();
+        unsafe {
+            activate_kernel_thread_interrupt_handler();
 
-        // return to supervisor mode with interrupts enabled
-        s_csr::set_sstatus(
-            s_csr::sstatus()
-                .set_spp(s_csr::SPP::Supervisor)
-                .set_spie(true),
-        );
+            // return to supervisor mode with interrupts enabled
+            s_csr::set_sstatus(
+                s_csr::sstatus()
+                    .set_spp(s_csr::SPP::Supervisor)
+                    .set_spie(true),
+            );
+        }
 
         let thread_ptr = hart
             .execution_state
@@ -823,13 +845,15 @@ mod kernel_thread_trap {
         // set program counter to kernel thread entry
         s_csr::set_sepc(pc as u64);
 
-        restore_kernel_registers_and_sret(&(*trapframe_ptr).regs);
+        unsafe {
+            restore_kernel_registers_and_sret(&(*trapframe_ptr).regs);
+        }
     }
 }
 
 /// Utilities that only make sense when we're in process kernel thread
 mod process_kernel_thread_trap {
-    use core::sync::atomic::{compiler_fence, Ordering};
+    use core::sync::atomic::{Ordering, compiler_fence};
 
     use crate::riscv::s_csr;
     use crate::trap::{
@@ -837,7 +861,7 @@ mod process_kernel_thread_trap {
     };
 
     use super::super::context_switch::{restore_kernel_thread, restore_user_registers_and_sret};
-    use super::{get_hart_unchecked, GuestTrapInfo, Hart, InterruptsStatus};
+    use super::{GuestTrapInfo, Hart, InterruptsStatus, get_hart_unchecked};
 
     /// When main thread runs this process thread again, execution will resume after `switch_to_main` callsite
     pub(super) unsafe fn switch_to_main(hart: &Hart, trap_info: GuestTrapInfo) -> ! {
@@ -858,7 +882,10 @@ mod process_kernel_thread_trap {
                 depth,
                 prev_enabled: _,
             } => {
-                panic!("process kernel thread cannot hold any locks across switches to main thread, found: {} locks", depth);
+                panic!(
+                    "process kernel thread cannot hold any locks across switches to main thread, found: {} locks",
+                    depth
+                );
             }
         }
 
@@ -870,7 +897,9 @@ mod process_kernel_thread_trap {
         compiler_fence(Ordering::SeqCst);
         // we're not saving `process_thread_context` because this will only be called from interrupt handler, and we don't want to save that
         // we want trampoline thread to always switch to user mode when switched to
-        restore_kernel_thread(scheduler_thread_context);
+        unsafe {
+            restore_kernel_thread(scheduler_thread_context);
+        }
         #[allow(unreachable_code)]
         {
             compiler_fence(Ordering::SeqCst);
@@ -879,17 +908,21 @@ mod process_kernel_thread_trap {
     }
 
     pub(super) unsafe fn user_trampoline() -> ! {
-        let hart = get_hart_unchecked();
-        switch_to_user_mode(hart);
+        unsafe {
+            let hart = get_hart_unchecked();
+            switch_to_user_mode(hart);
+        }
     }
 
     pub(super) unsafe fn switch_to_user_mode(hart: &Hart) -> ! {
         // interrupt handling will resume once we're in user mode
         bare_interrupts_off();
-        // while in user mode, use a different interrupt handler
-        activate_user_process_interrupt_handler();
-        // return to user mode with interrupts enabled
-        s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
+        unsafe {
+            // while in user mode, use a different interrupt handler
+            activate_user_process_interrupt_handler();
+            // return to user mode with interrupts enabled
+            s_csr::set_sstatus(s_csr::sstatus().set_spp(s_csr::SPP::User).set_spie(true));
+        }
 
         let process_ptr = hart
             .execution_state
@@ -902,6 +935,8 @@ mod process_kernel_thread_trap {
         // set program counter
         s_csr::set_sepc(pc as u64);
 
-        restore_user_registers_and_sret(&(*trapframe_ptr).regs as *const _);
+        unsafe {
+            restore_user_registers_and_sret(&(*trapframe_ptr).regs as *const _);
+        }
     }
 }

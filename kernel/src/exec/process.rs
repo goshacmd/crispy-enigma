@@ -3,7 +3,7 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::arch::get_hartid;
-use crate::memory::{vm, PPN};
+use crate::memory::{PPN, vm};
 use crate::riscv::s_csr::Exception as CPUException;
 
 use super::{context_switch::Trapframe, hart::ProcessTrampolineKernelThread};

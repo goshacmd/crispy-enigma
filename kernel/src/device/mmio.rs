@@ -5,9 +5,7 @@ use crate::platform::QemuVirtMachine::resolve_mmio_addr;
 
 /// Allows to get `MmioMut<S>` from `Mmio<T>` or `MmioMut<'_, T>` using `t.s` syntax
 macro_rules! map_field {
-    ($vol:ident.$place:ident) => {{
-        unsafe { $vol.__map_mut_from_macro(|ptr| core::ptr::addr_of_mut!((*ptr).$place)) }
-    }};
+    ($vol:ident.$place:ident) => {{ unsafe { $vol.__map_mut_from_macro(|ptr| core::ptr::addr_of_mut!((*ptr).$place)) } }};
 }
 
 pub(crate) use map_field;

@@ -9,15 +9,15 @@ use alloc::boxed::Box;
 use core::mem::size_of;
 use core::ops::{Index, IndexMut};
 use core::ptr::NonNull;
-use core::sync::atomic::{fence, Ordering};
+use core::sync::atomic::{Ordering, fence};
 
 use crate::arch::PAGE_SIZE;
 use crate::bitset::BitSet;
-use crate::memory::{phys, PhysicalAddress};
+use crate::memory::{PhysicalAddress, phys};
 
 use super::mmio::{
-    map_field, Mmio, MmioMut, MmioValue, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable,
-    WriteOnly,
+    Mmio, MmioMut, MmioValue, ReadOnly, ReadWrite, VolatileReadable, VolatileWritable, WriteOnly,
+    map_field,
 };
 
 // TODO: write support
@@ -65,7 +65,7 @@ pub struct VirtIOBlk {
 impl VirtIOBlk {
     /// SAFETY: address must point to a valid mapped Virt IO block device
     pub unsafe fn init(base_addr: PhysicalAddress) -> Result<Self, DeviceInitError> {
-        let mut transport = VirtIOBlkMMIOTransport::new(Mmio::new(base_addr))
+        let mut transport = VirtIOBlkMMIOTransport::new(unsafe { Mmio::new(base_addr) })
             .map_err(|err| DeviceInitError::Discovery(err))?;
 
         let mut disable_features = BlockFeatures::empty();
@@ -391,13 +391,7 @@ impl VirtIOBlkQueue {
 }
 
 fn pages_to_fit(bytes: usize) -> usize {
-    bytes / PAGE_SIZE + {
-        if bytes % PAGE_SIZE == 0 {
-            0
-        } else {
-            1
-        }
-    }
+    bytes / PAGE_SIZE + { if bytes % PAGE_SIZE == 0 { 0 } else { 1 } }
 }
 
 fn u64_to_low_high(num: u64) -> (u32, u32) {

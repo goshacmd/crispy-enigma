@@ -70,7 +70,7 @@ _MEMORY_START: .dword _memory_start
 
 // TODO: machine interrupt handler (+ separate stack?) to let supervisor set & reset timer programmatically/on demand
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 extern "C" fn _machine_start(_hartid: u64, fdt: *const u8) -> ! {
     unsafe {
         // set machine previous privilege mode to supervisor, for mret to know which mode to return to
@@ -125,7 +125,7 @@ impl TimerScratch {
     }
 
     unsafe fn get_unchecked(&self) -> &UnsafeCell<[u64; 5]> {
-        &self.0[m_csr::mhartid() as usize]
+        &self.0[unsafe { m_csr::mhartid() } as usize]
     }
 }
 unsafe impl Sync for TimerScratch {}
@@ -204,7 +204,7 @@ _machine_timer_handler:
     mret
 "
 );
-extern "C" {
+unsafe extern "C" {
     fn _machine_timer_handler();
 }
 

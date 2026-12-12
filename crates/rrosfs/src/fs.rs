@@ -6,10 +6,10 @@ use core::mem::{size_of, size_of_val};
 use crate::block_device::{BlockBuf, BlockDevice};
 use crate::fs_api::{self, FsApi};
 use crate::layout::{
-    compute_fs_layout, divide_and_round_up, BlockNumber, Inode, InodeKind, InodeNumber, Superblock,
-    BLOCK_SIZE, DIRECT_POINTERS, INODE_TABLE_ENTRIES_PER_BLOCK, MAGIC,
+    BLOCK_SIZE, BlockNumber, DIRECT_POINTERS, INODE_TABLE_ENTRIES_PER_BLOCK, Inode, InodeKind,
+    InodeNumber, MAGIC, Superblock, compute_fs_layout, divide_and_round_up,
 };
-use crate::sliced_block_device::{slice_block_dev_into_5, ExclusivelyOwnedBlockDevSlice};
+use crate::sliced_block_device::{ExclusivelyOwnedBlockDevSlice, slice_block_dev_into_5};
 use crate::{Path, ShortAsciiString};
 
 fn read_struct<T: Copy>(buf: &BlockBuf) -> T {

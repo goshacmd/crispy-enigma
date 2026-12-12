@@ -1,7 +1,7 @@
 /// QEMU virtual machine is the only one supported
 pub mod QemuVirtMachine {
     use crate::kernel::get_fdt;
-    use crate::memory::{vm, PhysicalAddress, VirtualAddress};
+    use crate::memory::{PhysicalAddress, VirtualAddress, vm};
 
     // TODO: query actual number of harts, somehow?
     pub const HARTS: usize = 4;
@@ -16,7 +16,7 @@ pub mod QemuVirtMachine {
     pub const UART0: PhysicalAddress = PhysicalAddress::new(0x1000_0000);
     pub const VIRTIO0: PhysicalAddress = PhysicalAddress::new(0x1000_1000); // TODO: probe?
     pub const KERNEL_START: PhysicalAddress = PhysicalAddress::new(0x8000_0000); // TODO: use _memory_start from linker script
-                                                                                 // followed by unused RAM
+    // followed by unused RAM
 
     // memory-mapped IO addresses are ofset to be at the very high virtual addresses
     const MAX_VIRT_ADDR: usize = 0x40_0000_0000; // 2^38; actually 2^39 (0x80_0000_0000) but that wasn't quite working
@@ -108,7 +108,7 @@ pub mod QemuVirtMachine {
         memory_start().offset_by(ram_size() - 2 * 1024 * 1024)
     }
 
-    extern "C" {
+    unsafe extern "C" {
         static _MEMORY_START: *mut u8;
         static _TEXT_END: *mut u8;
         static _STACK_START: *mut u8;

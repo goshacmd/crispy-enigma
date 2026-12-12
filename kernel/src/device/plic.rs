@@ -6,7 +6,7 @@ use bit_field::BitField;
 
 use crate::arch::get_hartid;
 use crate::memory::PhysicalAddress;
-use crate::platform::QemuVirtMachine::{resolve_mmio_addr, PLIC, PLIC_UART0_ID, PLIC_VIRTIO0_ID};
+use crate::platform::QemuVirtMachine::{PLIC, PLIC_UART0_ID, PLIC_VIRTIO0_ID, resolve_mmio_addr};
 
 const PRIORITY_REG: usize = 0x0; // set priority of particular interrupt source
 const PENDING_REG: usize = 0x1000; // has list of interrupts that have been triggered

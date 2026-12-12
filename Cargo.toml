@@ -1,7 +1,10 @@
 [workspace]
 members = ["kernel", "crates/*"]
 default-members = ["kernel"]
-resolver = "2"
+resolver = "3"
 
 [workspace.dependencies]
 rrosfs = { path = "crates/rrosfs" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

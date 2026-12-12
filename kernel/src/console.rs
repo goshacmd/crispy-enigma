@@ -3,7 +3,6 @@
 // TODO: input
 
 use core::fmt::Write;
-use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use crossbeam::queue::ArrayQueue;
